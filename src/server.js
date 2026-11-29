@@ -30,7 +30,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -50,8 +50,9 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
       const { cwd } = await readBody(req);
       const dir = resolveCwd(cwd, home);
       if (!dir) throw new HttpError(400, '존재하지 않는 폴더입니다');
-      const name = newName();
-      await tmux.start(name, dir, claudeNew(name));
+      const name = newName(), id = crypto.randomUUID();
+      await tmux.start(name, dir, claudeNew(name, id));
+      supervisor?.track(name, { id, cwd: dir });
       return { name };
     },
     'POST /api/sessions/resume': async (req) => {
@@ -68,6 +69,7 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
       resumed.set(id, 'pending');
       try { await tmux.start(name, dir, claudeResume(id, name)); } catch (e) { resumed.delete(id); throw e; }
       resumed.set(id, name);
+      supervisor?.track(name, { id, cwd: dir });
       return { name };
     },
     'POST /api/sessions/trust': async (req) => {
@@ -80,6 +82,7 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
     'POST /api/sessions/close': async (req) => {
       const { name } = await readBody(req);
       if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
+      supervisor?.forget(name);
       await tmux.kill(name);
       return { ok: true };
     },
@@ -135,14 +138,27 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { createTmux } = await import('./tmux.js');
   const { listPast } = await import('./history.js');
   const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
+  const { createSupervisor } = await import('./supervisor.js');
   const token = process.env.PANEL_TOKEN;
   if (!token) { console.error('PANEL_TOKEN 환경변수가 필요합니다'); process.exit(1); }
   const projects = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
   const host = process.env.PANEL_HOST || '127.0.0.1';
   const port = Number(process.env.PANEL_PORT || 8787);
+  const tmux = createTmux();
+  const newName_ = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+  const supervisor = createSupervisor({
+    tmux, listPast: (_d, limit = 30) => listPast(projects, limit), claudeResume: CLAUDE_RESUME, newName: newName_,
+    statePath: process.env.PANEL_STATE || join(homedir(), '.panel-state.json'), enabled: process.env.PANEL_AUTORESUME !== '0',
+  });
+  const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
-    token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', tmux: createTmux(),
+    supervisor, token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', tmux,
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
-  }).listen(port, host, () => console.log(`panel on http://${host}:${port}`));
+  }).listen(port, host, () => {
+    console.log(`panel on http://${host}:${port}`);
+    // 패널이 먼저 응답한 뒤, 죽었던 세션을 되살리고 그 다음부터 주기 점검
+    supervisor.recoverAll().catch((e) => console.error('recoverAll', e.message)).finally(tickLoop);
+  });
 }

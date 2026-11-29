@@ -29,6 +29,7 @@ export function createTmux(run = execFileRun) {
     async start(name, cwd, argv) { check(name); await run('tmux', ['new-session', '-d', '-s', name, '-c', cwd, ...argv]); },
     async capture(name) { check(name); return String(await run('tmux', ['capture-pane', '-p', '-t', name])); },
     async sendKeys(name, keys) { check(name); await run('tmux', ['send-keys', '-t', name, ...keys]); },
+    async sendText(name, text) { check(name); await run('tmux', ['send-keys', '-l', '-t', name, text]); },
     async kill(name) { check(name); await run('tmux', ['kill-session', '-t', name]); },
   };
 }
