@@ -1,8 +1,10 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { statSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { resolveCwd, listDirs } from './paths.js';
 import { fileURLToPath } from 'node:url';
-import { isAbsolute, join, dirname } from 'node:path';
+import { join, dirname } from 'node:path';
 
 const ID_RE = /^[A-Za-z0-9-]+$/;
 const INDEX = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'index.html');
@@ -12,8 +14,6 @@ const safeEqual = (a, b) => {
   const y = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(x, y);
 };
-const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
-const goodCwd = (c) => typeof c === 'string' && isAbsolute(c) && !c.split('/').includes('..') && isDir(c);
 const TRUST_RE = /trust this folder|one you trust/;
 const NAME_RE = /^cc-[A-Za-z0-9-]+$/;
 const newName = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
@@ -24,7 +24,7 @@ const recent = (ip) => { const t = (fails.get(ip) || []).filter((x) => Date.now(
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-export function createServer({ token, tmux, listPast, claudeNew, claudeResume }) {
+export function createServer({ token, tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -37,20 +37,23 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume })
       for (const s of running) s.needsTrust = TRUST_RE.test(await tmux.capture(s.name).catch(() => ''));
       return { running, past: await listPast() };
     },
+    'GET /api/dirs': async (req) => listDirs(new URL(req.url, 'http://x').searchParams.get('path') || '~/', home),
     'POST /api/sessions': async (req) => {
       const { cwd } = await readBody(req);
-      if (!goodCwd(cwd)) throw new HttpError(400, '작업 폴더가 올바르지 않습니다');
+      const dir = resolveCwd(cwd, home);
+      if (!dir) throw new HttpError(400, '존재하지 않는 폴더입니다');
       const name = newName();
-      await tmux.start(name, cwd, claudeNew(name));
+      await tmux.start(name, dir, claudeNew(name));
       return { name };
     },
     'POST /api/sessions/resume': async (req) => {
       const { id } = await readBody(req);
       if (typeof id !== 'string' || !ID_RE.test(id)) throw new HttpError(400, '세션 id가 올바르지 않습니다');
       const past = (await listPast(undefined, 1000)).find((p) => p.id === id);
-      if (!past || !goodCwd(past.cwd)) throw new HttpError(400, '이어할 세션을 찾을 수 없습니다');
+      const dir = past && resolveCwd(past.cwd, home);
+      if (!dir) throw new HttpError(400, '이어할 세션을 찾을 수 없습니다');
       const name = newName();
-      await tmux.start(name, past.cwd, claudeResume(id, name));
+      await tmux.start(name, dir, claudeResume(id, name));
       return { name };
     },
     'POST /api/sessions/trust': async (req) => {

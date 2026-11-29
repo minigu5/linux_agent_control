@@ -15,14 +15,26 @@ button.full{width:100%}
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
 .row div{min-width:0;flex:1}.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .s{color:var(--mut);font-size:13px}
+input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow button{white-space:nowrap}
+#picker{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding:16px;box-sizing:border-box}
+#picker[hidden]{display:none}
+.ph{display:flex;gap:8px;align-items:center;margin-bottom:8px}.ph .t{flex:1;font-weight:600}
+#plist{flex:1;overflow:auto}.pitem{padding:14px 4px;border-bottom:1px solid var(--line)}
+.pf{display:flex;gap:8px;padding-top:8px}.pf button{flex:1}
 #err{color:var(--bad);min-height:1.4em}
 </style>
 </head>
 <body>
 <div id="err"></div>
 <input id="token" type="password" placeholder="토큰" autocomplete="off">
-<input id="cwd" placeholder="작업 폴더 (예: /home/kasm-user)">
+<div class="cwdrow"><input id="cwd" list="dl" placeholder="작업 폴더 (~/ = 홈)" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="browse">찾아보기</button></div>
+<datalist id="dl"></datalist>
 <button class="full" id="new">새 세션</button>
+<div id="picker" hidden>
+  <div class="ph"><button id="up">↑ 위로</button><div id="ppath" class="t"></div></div>
+  <div id="plist"></div>
+  <div class="pf"><button id="pcancel">취소</button><button id="pok">여기로 선택</button></div>
+</div>
 <h2>실행 중</h2><div id="running"></div>
 <h2>이전 세션</h2><div id="past"></div>
 <script>
@@ -31,7 +43,7 @@ const store = {
   get(k){ try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set(k,v){ try { localStorage.setItem(k,v); } catch {} },
 };
-$('token').value = store.get('token'); $('cwd').value = store.get('cwd');
+$('token').value = store.get('token'); $('cwd').value = store.get('cwd') || '~/';
 $('token').onchange = () => { store.set('token', $('token').value); load(); };
 
 async function api(path, body) {
@@ -66,6 +78,26 @@ async function load() {
       row(p.title, p.cwd, '이어하기', () => act(() => api('/api/sessions/resume', { id: p.id })))));
   } catch (e) { $('err').textContent = e.message; }
 }
+let dt;
+$('cwd').oninput = () => { clearTimeout(dt); dt = setTimeout(async () => {
+  try { const j = await api('/api/dirs?path=' + encodeURIComponent($('cwd').value));
+    $('dl').replaceChildren(...j.entries.map((e) => Object.assign(document.createElement('option'), { value: e.path + '/' })));
+  } catch {} }, 150); };
+let pcur = '~/';
+async function pick(path) {
+  try {
+    const j = await api('/api/dirs?path=' + encodeURIComponent(path));
+    pcur = j.path; $('ppath').textContent = j.path; $('up').disabled = j.parent === null; $('up').dataset.to = j.parent ?? '';
+    $('plist').replaceChildren(...(j.entries.length ? j.entries.map((e) => {
+      const d = Object.assign(document.createElement('div'), { className: 'pitem', textContent: e.name + '/' });
+      d.onclick = () => pick(e.path + '/'); return d;
+    }) : [Object.assign(document.createElement('div'), { className: 's pitem', textContent: '하위 폴더 없음' })]));
+  } catch (e) { $('err').textContent = e.message; }
+}
+$('browse').onclick = () => { $('picker').hidden = false; pick($('cwd').value.endsWith('/') || $('cwd').value === '~' ? $('cwd').value : '~/'); };
+$('up').onclick = () => pick($('up').dataset.to + '/');
+$('pcancel').onclick = () => { $('picker').hidden = true; };
+$('pok').onclick = () => { $('cwd').value = pcur === '/' ? '/' : pcur + '/'; $('picker').hidden = true; };
 $('new').onclick = () => { store.set('cwd', $('cwd').value); act(() => api('/api/sessions', { cwd: $('cwd').value })); };
 load(); setInterval(load, 5000);
 </script>

@@ -1,6 +1,13 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from '../src/server.js';
+
+const HOME = mkdtempSync(join(tmpdir(), 'home-'));
+for (const d of ['a', 'ab', 'b', '.hid', 'a/sub']) mkdirSync(join(HOME, d), { recursive: true });
+writeFileSync(join(HOME, 'file.txt'), 'x');
 
 let srv, base; const killed = [], started = [], keys = [];
 const tmux = {
@@ -15,7 +22,7 @@ const post = (p, b, h = H) => fetch(base + p, { method: 'POST', headers: h, body
 
 before(async () => {
   srv = createServer({
-    token: 't0k', tmux,
+    token: 't0k', tmux, home: HOME,
     listPast: async () => [{ id: 'abc', cwd: '/tmp', title: 't', mtime: 1 }],
     claudeNew: (n) => ['claude', n], claudeResume: (id, n) => ['claude', id, n],
   });
@@ -81,4 +88,43 @@ test('인증 실패 10회 넘으면 같은 IP는 429 (올바른 토큰도 잠시
   assert.equal((await fetch(base + '/api/sessions', { headers: h })).status, 429);
   assert.equal((await fetch(base + '/api/sessions', { headers: { ...H, 'cf-connecting-ip': '9.9.9.9' } })).status, 429);
   assert.equal((await fetch(base + '/api/sessions', { headers: { ...H, 'cf-connecting-ip': '8.8.8.8' } })).status, 200);
+});
+
+const dirs = async (q) => (await fetch(base + '/api/dirs?path=' + encodeURIComponent(q), { headers: H })).json();
+
+test('dirs: ~/ 는 홈의 폴더만(파일·숨김 제외), ~ 로 표시', async () => {
+  const j = await dirs('~/');
+  assert.deepEqual(j.entries.map((e) => e.name), ['a', 'ab', 'b']);
+  assert.equal(j.entries[0].path, '~/a');
+  assert.equal(j.exists, true);
+});
+
+test('dirs: 끝에 / 없으면 접두사로 거름 (자동완성)', async () => {
+  assert.deepEqual((await dirs('~/a')).entries.map((e) => e.name), ['a', 'ab']);
+  assert.deepEqual((await dirs('~/a/')).entries.map((e) => e.name), ['sub']);
+  assert.deepEqual((await dirs('~/zzz/')).entries, []);
+  assert.equal((await dirs('~/zzz/')).exists, false);
+});
+
+test('dirs: 위로 가기 parent, 홈 밖 경로는 절대경로', async () => {
+  assert.equal((await dirs('~/a/')).parent, '~');
+  const j = await dirs(HOME + '/../');
+  assert.ok(j.entries.every((e) => e.path.startsWith('/')));
+});
+
+test('dirs: 인증 필요', async () => {
+  assert.equal((await fetch(base + '/api/dirs?path=~/')).status, 401);
+});
+
+test('새 세션: ~ 단축, 없는 폴더는 400 + 이유', async () => {
+  const ok = await post('/api/sessions', { cwd: '~/a' });
+  assert.equal(ok.status, 200);
+  assert.equal(started.at(-1)[1], join(HOME, 'a'));
+  assert.equal((await post('/api/sessions', { cwd: '~' })).status, 200);
+  assert.equal(started.at(-1)[1], HOME);
+  const bad = await post('/api/sessions', { cwd: '~/nope' });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /존재하지 않는/);
+  assert.equal((await post('/api/sessions', { cwd: '~/file.txt' })).status, 400);
+  assert.equal((await post('/api/sessions', { cwd: '~/../..' })).status, 400);
 });
