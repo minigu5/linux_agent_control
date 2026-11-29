@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createTmux } from '../src/tmux.js';
+
+const mk = (impl) => { const calls = []; const run = async (cmd, args) => { calls.push([cmd, ...args]); return impl(cmd, args); }; return { run, calls }; };
+
+test('list: no server running → []', async () => {
+  const { run } = mk(() => { const e = new Error('x'); e.stderr = 'no server running on /tmp/tmux-1/default'; throw e; });
+  assert.deepEqual(await createTmux(run).list(), []);
+});
+
+test('list: cc- 접두사만 반환', async () => {
+  const { run } = mk(() => 'cc-a|/work|1700000000\nother|/x|1\n');
+  assert.deepEqual(await createTmux(run).list(), [{ name: 'cc-a', cwd: '/work', created: 1700000000 }]);
+});
+
+test('start: 셸 문자열이 아니라 argv로 호출', async () => {
+  const { run, calls } = mk(() => '');
+  await createTmux(run).start('cc-x', '/tmp', ['claude', '--remote-control']);
+  assert.deepEqual(calls[0], ['tmux', 'new-session', '-d', '-s', 'cc-x', '-c', '/tmp', 'claude', '--remote-control']);
+});
+
+test('kill: 이상한 이름·접두사 없는 이름 거부', async () => {
+  const { run } = mk(() => '');
+  const t = createTmux(run);
+  await assert.rejects(t.kill('x;rm'), /bad name/);
+  await assert.rejects(t.kill('other'), /bad name/);
+  await assert.rejects(t.start('cc-a b', '/tmp', ['claude']), /bad name/);
+});
+
+test('kill: 정상 이름은 kill-session 호출', async () => {
+  const { run, calls } = mk(() => '');
+  await createTmux(run).kill('cc-ok');
+  assert.deepEqual(calls[0], ['tmux', 'kill-session', '-t', 'cc-ok']);
+});

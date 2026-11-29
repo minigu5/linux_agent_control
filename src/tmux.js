@@ -1,0 +1,32 @@
+import { execFile } from 'node:child_process';
+
+const NAME_RE = /^cc-[A-Za-z0-9-]+$/;
+
+const execFileRun = (cmd, args) =>
+  new Promise((resolve, reject) => {
+    execFile(cmd, args, (err, stdout, stderr) => {
+      if (err) { err.stderr = stderr; reject(err); } else resolve(stdout);
+    });
+  });
+
+export function createTmux(run = execFileRun) {
+  const check = (name) => { if (!NAME_RE.test(name)) throw new Error('bad name'); };
+  return {
+    async list() {
+      let out;
+      try {
+        out = await run('tmux', ['list-sessions', '-F', '#{session_name}|#{session_path}|#{session_created}']);
+      } catch (e) {
+        const msg = `${e.stderr || ''}${e.message || ''}`;
+        if (/no server running|No such file|ENOENT|error connecting/.test(msg)) return [];
+        throw e;
+      }
+      return String(out).split('\n').filter(Boolean).map((l) => {
+        const [name, cwd, created] = l.split('|');
+        return { name, cwd, created: Number(created) };
+      }).filter((s) => s.name.startsWith('cc-'));
+    },
+    async start(name, cwd, argv) { check(name); await run('tmux', ['new-session', '-d', '-s', name, '-c', cwd, ...argv]); },
+    async kill(name) { check(name); await run('tmux', ['kill-session', '-t', name]); },
+  };
+}

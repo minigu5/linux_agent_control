@@ -1,0 +1,91 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { statSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { isAbsolute, join, dirname } from 'node:path';
+
+const ID_RE = /^[A-Za-z0-9-]+$/;
+const INDEX = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'index.html');
+
+const safeEqual = (a, b) => {
+  const x = crypto.createHash('sha256').update(a).digest();
+  const y = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+const goodCwd = (c) => typeof c === 'string' && isAbsolute(c) && !c.split('/').includes('..') && isDir(c);
+const newName = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+
+class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+
+export function createServer({ token, tmux, listPast, claudeNew, claudeResume }) {
+  const readBody = (req) => new Promise((resolve, reject) => {
+    let s = '';
+    req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
+    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(new HttpError(400, '잘못된 JSON')); } });
+  });
+
+  const routes = {
+    'GET /api/sessions': async () => ({ running: await tmux.list(), past: await listPast() }),
+    'POST /api/sessions': async (req) => {
+      const { cwd } = await readBody(req);
+      if (!goodCwd(cwd)) throw new HttpError(400, '작업 폴더가 올바르지 않습니다');
+      const name = newName();
+      await tmux.start(name, cwd, claudeNew(name));
+      return { name };
+    },
+    'POST /api/sessions/resume': async (req) => {
+      const { id } = await readBody(req);
+      if (typeof id !== 'string' || !ID_RE.test(id)) throw new HttpError(400, '세션 id가 올바르지 않습니다');
+      const past = (await listPast(undefined, 1000)).find((p) => p.id === id);
+      if (!past || !goodCwd(past.cwd)) throw new HttpError(400, '이어할 세션을 찾을 수 없습니다');
+      const name = newName();
+      await tmux.start(name, past.cwd, claudeResume(id, name));
+      return { name };
+    },
+    'POST /api/sessions/close': async (req) => {
+      const { name } = await readBody(req);
+      if (typeof name !== 'string' || !/^cc-[A-Za-z0-9-]+$/.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
+      await tmux.kill(name);
+      return { ok: true };
+    },
+  };
+
+  return http.createServer(async (req, res) => {
+    const send = (code, body, type = 'application/json; charset=utf-8') => {
+      res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      res.end(typeof body === 'string' ? body : JSON.stringify(body));
+    };
+    try {
+      const path = req.url.split('?')[0];
+      if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
+        return send(200, readFileSync(INDEX, 'utf8'), 'text/html; charset=utf-8');
+      }
+      const handler = routes[`${req.method} ${path}`];
+      if (!handler) return send(404, { error: '없는 주소' });
+      const auth = req.headers.authorization || '';
+      if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) return send(401, { error: '인증 실패' });
+      send(200, await handler(req));
+    } catch (e) {
+      if (e instanceof HttpError) return send(e.code, { error: e.message });
+      send(500, { error: String(e.message || e) });
+    }
+  });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { homedir } = await import('node:os');
+  const { createTmux } = await import('./tmux.js');
+  const { listPast } = await import('./history.js');
+  const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
+  const token = process.env.PANEL_TOKEN;
+  if (!token) { console.error('PANEL_TOKEN 환경변수가 필요합니다'); process.exit(1); }
+  const projects = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
+  const host = process.env.PANEL_HOST || '127.0.0.1';
+  const port = Number(process.env.PANEL_PORT || 8787);
+  createServer({
+    token, tmux: createTmux(),
+    listPast: (_d, limit = 30) => listPast(projects, limit),
+    claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
+  }).listen(port, host, () => console.log(`panel on http://${host}:${port}`));
+}

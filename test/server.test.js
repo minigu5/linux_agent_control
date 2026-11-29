@@ -1,0 +1,60 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from '../src/server.js';
+
+let srv, base; const killed = [], started = [];
+const tmux = {
+  list: async () => [{ name: 'cc-a', cwd: '/tmp', created: 1 }],
+  start: async (n, c, a) => { started.push([n, c, a]); },
+  kill: async (n) => { killed.push(n); },
+};
+const H = { Authorization: 'Bearer t0k', 'Content-Type': 'application/json' };
+const post = (p, b, h = H) => fetch(base + p, { method: 'POST', headers: h, body: JSON.stringify(b) });
+
+before(async () => {
+  srv = createServer({
+    token: 't0k', tmux,
+    listPast: async () => [{ id: 'abc', cwd: '/tmp', title: 't', mtime: 1 }],
+    claudeNew: (n) => ['claude', n], claudeResume: (id, n) => ['claude', id, n],
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${srv.address().port}`;
+});
+after(() => srv.close());
+
+test('토큰 없음/틀림 → 401', async () => {
+  assert.equal((await fetch(base + '/api/sessions')).status, 401);
+  assert.equal((await fetch(base + '/api/sessions', { headers: { Authorization: 'Bearer nope' } })).status, 401);
+});
+
+test('GET /api/sessions', async () => {
+  const j = await (await fetch(base + '/api/sessions', { headers: H })).json();
+  assert.equal(j.running[0].name, 'cc-a');
+  assert.equal(j.past[0].id, 'abc');
+});
+
+test('새 세션: 정상/잘못된 cwd', async () => {
+  const ok = await post('/api/sessions', { cwd: '/tmp' });
+  assert.equal(ok.status, 200);
+  const { name } = await ok.json();
+  assert.match(name, /^cc-[a-z0-9]+$/);
+  assert.deepEqual(started.at(-1), [name, '/tmp', ['claude', name]]);
+  for (const cwd of ['../x', 'rel', '/does/not/exist', '/tmp; rm -rf /', 5]) {
+    assert.equal((await post('/api/sessions', { cwd })).status, 400, String(cwd));
+  }
+});
+
+test('resume: 정상/이상한 id', async () => {
+  assert.equal((await post('/api/sessions/resume', { id: 'abc' })).status, 200);
+  assert.equal((await post('/api/sessions/resume', { id: 'a;b' })).status, 400);
+});
+
+test('close: kill 호출, 이상한 이름 400', async () => {
+  assert.equal((await post('/api/sessions/close', { name: 'cc-a' })).status, 200);
+  assert.deepEqual(killed, ['cc-a']);
+  assert.equal((await post('/api/sessions/close', { name: 'x;y' })).status, 400);
+});
+
+test('GET / 는 토큰 없이 200', async () => {
+  assert.equal((await fetch(base + '/')).status, 200);
+});

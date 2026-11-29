@@ -1,0 +1,39 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { listPast } from '../src/history.js';
+
+const setup = () => {
+  const root = mkdtempSync(join(tmpdir(), 'hist-'));
+  const p = join(root, '-work-a'); mkdirSync(p);
+  const put = (name, content, mtime) => { const f = join(p, name); writeFileSync(f, content); utimesSync(f, mtime, mtime); };
+  put('good.jsonl', JSON.stringify({ type: 'user', cwd: '/work/a', message: { role: 'user', content: '안녕 이 세션은 제목이 되어야 한다' } }) + '\n', 300);
+  put('empty.jsonl', '', 200);
+  put('broken.jsonl', 'not json\n' + JSON.stringify({ type: 'user', cwd: '/work/b', message: { content: [{ type: 'text', text: '두번째 형식' }] } }) + '\n', 100);
+  return root;
+};
+
+test('정상·빈 파일·깨진 줄을 최신순으로', async () => {
+  const r = await listPast(setup());
+  assert.deepEqual(r.map((x) => x.id), ['good', 'empty', 'broken']);
+  assert.equal(r[0].title, '안녕 이 세션은 제목이 되어야 한다');
+  assert.equal(r[0].cwd, '/work/a');
+  assert.equal(r[1].title, '(제목 없음)');
+  assert.equal(r[2].title, '두번째 형식');
+  assert.equal(r[2].cwd, '/work/b');
+});
+
+test('없는 디렉터리는 []', async () => {
+  assert.deepEqual(await listPast('/nonexistent/zzz'), []);
+});
+
+test('limit 적용, 제목 60자 제한', async () => {
+  const root = setup();
+  assert.equal((await listPast(root, 1)).length, 1);
+  const p = join(root, '-work-a');
+  writeFileSync(join(p, 'long.jsonl'), JSON.stringify({ type: 'user', cwd: '/x', message: { content: 'a'.repeat(100) } }) + '\n');
+  const r = await listPast(root);
+  assert.equal(r[0].title.length, 60);
+});
