@@ -14,6 +14,8 @@ const safeEqual = (a, b) => {
 };
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const goodCwd = (c) => typeof c === 'string' && isAbsolute(c) && !c.split('/').includes('..') && isDir(c);
+const TRUST_RE = /trust this folder|one you trust/;
+const NAME_RE = /^cc-[A-Za-z0-9-]+$/;
 const newName = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
@@ -26,7 +28,11 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume })
   });
 
   const routes = {
-    'GET /api/sessions': async () => ({ running: await tmux.list(), past: await listPast() }),
+    'GET /api/sessions': async () => {
+      const running = await tmux.list();
+      for (const s of running) s.needsTrust = TRUST_RE.test(await tmux.capture(s.name).catch(() => ''));
+      return { running, past: await listPast() };
+    },
     'POST /api/sessions': async (req) => {
       const { cwd } = await readBody(req);
       if (!goodCwd(cwd)) throw new HttpError(400, '작업 폴더가 올바르지 않습니다');
@@ -43,9 +49,16 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume })
       await tmux.start(name, past.cwd, claudeResume(id, name));
       return { name };
     },
+    'POST /api/sessions/trust': async (req) => {
+      const { name } = await readBody(req);
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
+      if (!TRUST_RE.test(await tmux.capture(name).catch(() => ''))) throw new HttpError(400, '신뢰 확인창이 떠 있지 않습니다');
+      await tmux.sendKeys(name, ['Down', 'Enter']);
+      return { ok: true };
+    },
     'POST /api/sessions/close': async (req) => {
       const { name } = await readBody(req);
-      if (typeof name !== 'string' || !/^cc-[A-Za-z0-9-]+$/.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
       await tmux.kill(name);
       return { ok: true };
     },

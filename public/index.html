@@ -45,14 +45,14 @@ async function api(path, body) {
   return j;
 }
 const act = async (fn) => { try { $('err').textContent = ''; await fn(); await load(); } catch (e) { $('err').textContent = e.message; } };
-const row = (title, sub, label, onclick) => {
+const row = (title, sub, label, onclick, extra) => {
   const d = document.createElement('div'); d.className = 'row';
   const t = document.createElement('div');
   const a = document.createElement('div'); a.className = 't'; a.textContent = title;
   const b = document.createElement('div'); b.className = 's t'; b.textContent = sub;
   t.append(a, b);
   const btn = document.createElement('button'); btn.textContent = label; btn.onclick = onclick;
-  d.append(t, btn); return d;
+  d.append(t, ...(extra ? [extra] : []), btn); return d;
 };
 async function load() {
   if (!$('token').value) return;
@@ -60,7 +60,8 @@ async function load() {
     const { running, past } = await api('/api/sessions');
     $('err').textContent = '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
-      row(s.name, s.cwd, '닫기', () => confirm('닫을까요?') && act(() => api('/api/sessions/close', { name: s.name })))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
+      row(s.name, s.cwd, '닫기', () => confirm('닫을까요?') && act(() => api('/api/sessions/close', { name: s.name })),
+        s.needsTrust ? Object.assign(document.createElement('button'), { textContent: '신뢰하고 시작', onclick: () => act(() => api('/api/sessions/trust', { name: s.name })) }) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     $('past').replaceChildren(...past.map((p) =>
       row(p.title, p.cwd, '이어하기', () => act(() => api('/api/sessions/resume', { id: p.id })))));
   } catch (e) { $('err').textContent = e.message; }

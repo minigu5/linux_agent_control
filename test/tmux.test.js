@@ -33,3 +33,13 @@ test('kill: 정상 이름은 kill-session 호출', async () => {
   await createTmux(run).kill('cc-ok');
   assert.deepEqual(calls[0], ['tmux', 'kill-session', '-t', 'cc-ok']);
 });
+
+test('capture / sendKeys', async () => {
+  const { run, calls } = mk(() => 'screen text');
+  const t = createTmux(run);
+  assert.equal(await t.capture('cc-a'), 'screen text');
+  assert.deepEqual(calls[0], ['tmux', 'capture-pane', '-p', '-t', 'cc-a']);
+  await t.sendKeys('cc-a', ['Down', 'Enter']);
+  assert.deepEqual(calls[1], ['tmux', 'send-keys', '-t', 'cc-a', 'Down', 'Enter']);
+  await assert.rejects(t.sendKeys('x;y', ['Enter']), /bad name/);
+});

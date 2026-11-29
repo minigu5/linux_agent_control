@@ -27,6 +27,8 @@ export function createTmux(run = execFileRun) {
       }).filter((s) => s.name.startsWith('cc-'));
     },
     async start(name, cwd, argv) { check(name); await run('tmux', ['new-session', '-d', '-s', name, '-c', cwd, ...argv]); },
+    async capture(name) { check(name); return String(await run('tmux', ['capture-pane', '-p', '-t', name])); },
+    async sendKeys(name, keys) { check(name); await run('tmux', ['send-keys', '-t', name, ...keys]); },
     async kill(name) { check(name); await run('tmux', ['kill-session', '-t', name]); },
   };
 }

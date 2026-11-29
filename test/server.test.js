@@ -2,11 +2,13 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from '../src/server.js';
 
-let srv, base; const killed = [], started = [];
+let srv, base; const killed = [], started = [], keys = [];
 const tmux = {
   list: async () => [{ name: 'cc-a', cwd: '/tmp', created: 1 }],
   start: async (n, c, a) => { started.push([n, c, a]); },
   kill: async (n) => { killed.push(n); },
+  capture: async (n) => (n === 'cc-a' ? 'Quick safety check: Is this a project you created or one you trust?' : 'ready'),
+  sendKeys: async (n, k) => { keys.push([n, k]); },
 };
 const H = { Authorization: 'Bearer t0k', 'Content-Type': 'application/json' };
 const post = (p, b, h = H) => fetch(base + p, { method: 'POST', headers: h, body: JSON.stringify(b) });
@@ -57,4 +59,18 @@ test('close: kill 호출, 이상한 이름 400', async () => {
 
 test('GET / 는 토큰 없이 200', async () => {
   assert.equal((await fetch(base + '/')).status, 200);
+});
+
+test('목록에 needsTrust 표시', async () => {
+  const j = await (await fetch(base + '/api/sessions', { headers: H })).json();
+  assert.equal(j.running[0].needsTrust, true);
+});
+
+test('trust: 질문이 떠 있을 때만 Down+Enter', async () => {
+  assert.equal((await post('/api/sessions/trust', { name: 'cc-a' })).status, 200);
+  assert.deepEqual(keys.at(-1), ['cc-a', ['Down', 'Enter']]);
+  const n = keys.length;
+  assert.equal((await post('/api/sessions/trust', { name: 'cc-b' })).status, 400);
+  assert.equal(keys.length, n);
+  assert.equal((await post('/api/sessions/trust', { name: 'x;y' })).status, 400);
 });
