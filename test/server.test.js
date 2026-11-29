@@ -74,3 +74,11 @@ test('trust: 질문이 떠 있을 때만 Down+Enter', async () => {
   assert.equal(keys.length, n);
   assert.equal((await post('/api/sessions/trust', { name: 'x;y' })).status, 400);
 });
+
+test('인증 실패 10회 넘으면 같은 IP는 429 (올바른 토큰도 잠시 막힘)', async () => {
+  const h = { 'cf-connecting-ip': '9.9.9.9', Authorization: 'Bearer bad' };
+  for (let i = 0; i < 10; i++) assert.equal((await fetch(base + '/api/sessions', { headers: h })).status, 401);
+  assert.equal((await fetch(base + '/api/sessions', { headers: h })).status, 429);
+  assert.equal((await fetch(base + '/api/sessions', { headers: { ...H, 'cf-connecting-ip': '9.9.9.9' } })).status, 429);
+  assert.equal((await fetch(base + '/api/sessions', { headers: { ...H, 'cf-connecting-ip': '8.8.8.8' } })).status, 200);
+});

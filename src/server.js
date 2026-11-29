@@ -18,6 +18,10 @@ const TRUST_RE = /trust this folder|one you trust/;
 const NAME_RE = /^cc-[A-Za-z0-9-]+$/;
 const newName = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
 
+const fails = new Map(); // ip -> [timestamps]
+const WINDOW = 60_000, MAX_FAILS = 10;
+const recent = (ip) => { const t = (fails.get(ip) || []).filter((x) => Date.now() - x < WINDOW); fails.set(ip, t); return t; };
+
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
 export function createServer({ token, tmux, listPast, claudeNew, claudeResume }) {
@@ -76,8 +80,10 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume })
       }
       const handler = routes[`${req.method} ${path}`];
       if (!handler) return send(404, { error: '없는 주소' });
+      const ip = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress);
+      if (recent(ip).length >= MAX_FAILS) return send(429, { error: '시도가 너무 많습니다. 잠시 후 다시' });
       const auth = req.headers.authorization || '';
-      if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) return send(401, { error: '인증 실패' });
+      if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) { recent(ip).push(Date.now()); return send(401, { error: '인증 실패' }); }
       send(200, await handler(req));
     } catch (e) {
       if (e instanceof HttpError) return send(e.code, { error: e.message });
