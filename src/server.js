@@ -2,7 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolveCwd, listDirs } from './paths.js';
+import { resolveCwd, listDirs, tilde } from './paths.js';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 
@@ -35,7 +35,9 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume, h
     'GET /api/sessions': async () => {
       const running = await tmux.list();
       for (const s of running) s.needsTrust = TRUST_RE.test(await tmux.capture(s.name).catch(() => ''));
-      return { running, past: await listPast() };
+      const past = await listPast();
+      for (const x of [...running, ...past]) x.cwd = tilde(x.cwd, home);
+      return { running, past };
     },
     'GET /api/dirs': async (req) => listDirs(new URL(req.url, 'http://x').searchParams.get('path') || '~/', home),
     'POST /api/sessions': async (req) => {

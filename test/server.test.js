@@ -11,7 +11,7 @@ writeFileSync(join(HOME, 'file.txt'), 'x');
 
 let srv, base; const killed = [], started = [], keys = [];
 const tmux = {
-  list: async () => [{ name: 'cc-a', cwd: '/tmp', created: 1 }],
+  list: async () => [{ name: 'cc-a', cwd: '/tmp', created: 1 }, { name: 'cc-h', cwd: HOME + '/a', created: 2 }],
   start: async (n, c, a) => { started.push([n, c, a]); },
   kill: async (n) => { killed.push(n); },
   capture: async (n) => (n === 'cc-a' ? 'Quick safety check: Is this a project you created or one you trust?' : 'ready'),
@@ -23,7 +23,7 @@ const post = (p, b, h = H) => fetch(base + p, { method: 'POST', headers: h, body
 before(async () => {
   srv = createServer({
     token: 't0k', tmux, home: HOME,
-    listPast: async () => [{ id: 'abc', cwd: '/tmp', title: 't', mtime: 1 }],
+    listPast: async () => [{ id: 'abc', cwd: '/tmp', title: 't', mtime: 1 }, { id: 'h1', cwd: HOME, title: 'h', mtime: 0 }],
     claudeNew: (n) => ['claude', n], claudeResume: (id, n) => ['claude', id, n],
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -127,4 +127,10 @@ test('새 세션: ~ 단축, 없는 폴더는 400 + 이유', async () => {
   assert.match((await bad.json()).error, /존재하지 않는/);
   assert.equal((await post('/api/sessions', { cwd: '~/file.txt' })).status, 400);
   assert.equal((await post('/api/sessions', { cwd: '~/../..' })).status, 400);
+});
+
+test('목록의 폴더는 홈 안이면 ~ 로 표시, 밖이면 그대로', async () => {
+  const j = await (await fetch(base + '/api/sessions', { headers: H })).json();
+  assert.deepEqual(j.running.map((r) => r.cwd), ['/tmp', '~/a']);
+  assert.deepEqual(j.past.map((r) => r.cwd), ['/tmp', '~']);
 });
