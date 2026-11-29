@@ -26,6 +26,7 @@ input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow
 </head>
 <body>
 <div id="err"></div>
+<a id="auth" hidden class="full" href="__AUTH_URL__" style="display:block;text-align:center;padding:12px;border:1px solid var(--line);border-radius:8px;margin:8px 0;color:var(--fg)">대곽나루로 인증하기</a>
 <input id="token" hidden type="password" placeholder="토큰" autocomplete="off">
 <div class="cwdrow"><input id="cwd" list="dl" placeholder="작업 폴더 (예: ~/work)" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="browse">찾아보기</button></div>
 <datalist id="dl"></datalist>
@@ -84,7 +85,7 @@ async function load() {
         s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     $('past').replaceChildren(...past.map((p) =>
       row(p.title, p.cwd, mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })))));
-  } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') $('token').hidden = false; }
+  } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }
 }
 let dt;
 $('cwd').oninput = () => { clearTimeout(dt); dt = setTimeout(async () => {

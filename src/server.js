@@ -30,7 +30,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -114,7 +114,7 @@ export function createServer({ token, linkKey = '', tmux, listPast, claudeNew, c
         return res.end();
       }
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
-        return send(200, readFileSync(INDEX, 'utf8'), 'text/html; charset=utf-8');
+        return send(200, readFileSync(INDEX, 'utf8').replace('__AUTH_URL__', encodeURI(authUrl)), 'text/html; charset=utf-8');
       }
       const handler = routes[`${req.method} ${path}`];
       if (!handler) return send(404, { error: '없는 주소' });
@@ -141,7 +141,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const host = process.env.PANEL_HOST || '127.0.0.1';
   const port = Number(process.env.PANEL_PORT || 8787);
   createServer({
-    token, linkKey: process.env.PANEL_LINK_KEY || '', tmux: createTmux(),
+    token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', tmux: createTmux(),
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
   }).listen(port, host, () => console.log(`panel on http://${host}:${port}`));
