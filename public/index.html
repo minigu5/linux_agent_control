@@ -56,14 +56,23 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 }
-const act = async (fn) => { try { $('err').textContent = ''; await fn(); await load(); } catch (e) { $('err').textContent = e.message; } };
-const row = (title, sub, label, onclick, extra) => {
+const pending = new Set(); // 진행 중인 동작 키 — 끝날 때까지 그 버튼은 눌리지 않는다
+const act = async (key, fn, btn) => {
+  if (pending.has(key)) return;
+  pending.add(key); if (btn) btn.disabled = true;
+  try { $('err').textContent = ''; await fn(); } catch (e) { $('err').textContent = e.message; }
+  finally { pending.delete(key); await load(); if (key === 'new') $('new').disabled = false; }
+};
+const mkbtn = (label, key, fn) => {
+  const b = document.createElement('button'); b.textContent = label; b.disabled = pending.has(key);
+  b.onclick = () => act(key, fn, b); return b;
+};
+const row = (title, sub, btn, extra) => {
   const d = document.createElement('div'); d.className = 'row';
   const t = document.createElement('div');
   const a = document.createElement('div'); a.className = 't'; a.textContent = title;
   const b = document.createElement('div'); b.className = 's t'; b.textContent = sub;
   t.append(a, b);
-  const btn = document.createElement('button'); btn.textContent = label; btn.onclick = onclick;
   d.append(t, ...(extra ? [extra] : []), btn); return d;
 };
 async function load() {
@@ -72,10 +81,10 @@ async function load() {
     const { running, past } = await api('/api/sessions');
     $('err').textContent = '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
-      row(s.name, s.cwd, '닫기', () => confirm('닫을까요?') && act(() => api('/api/sessions/close', { name: s.name })),
-        s.needsTrust ? Object.assign(document.createElement('button'), { textContent: '신뢰하고 시작', onclick: () => act(() => api('/api/sessions/trust', { name: s.name })) }) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
+      row(s.name, s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
+        s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     $('past').replaceChildren(...past.map((p) =>
-      row(p.title, p.cwd, '이어하기', () => act(() => api('/api/sessions/resume', { id: p.id })))));
+      row(p.title, p.cwd, mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })))));
   } catch (e) { $('err').textContent = e.message; }
 }
 let dt;
@@ -98,7 +107,7 @@ $('browse').onclick = () => { $('picker').hidden = false; pick($('cwd').value.en
 $('up').onclick = () => pick($('up').dataset.to + '/');
 $('pcancel').onclick = () => { $('picker').hidden = true; };
 $('pok').onclick = () => { $('cwd').value = pcur === '/' ? '/' : pcur + '/'; $('picker').hidden = true; };
-$('new').onclick = () => { store.set('cwd', $('cwd').value); act(() => api('/api/sessions', { cwd: $('cwd').value })); };
+$('new').onclick = () => { store.set('cwd', $('cwd').value); act('new', () => api('/api/sessions', { cwd: $('cwd').value }), $('new')); };
 load(); setInterval(load, 5000);
 </script>
 </body>

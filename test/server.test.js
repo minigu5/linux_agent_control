@@ -134,3 +134,25 @@ test('목록의 폴더는 홈 안이면 ~ 로 표시, 밖이면 그대로', asyn
   assert.deepEqual(j.running.map((r) => r.cwd), ['/tmp', '~/a']);
   assert.deepEqual(j.past.map((r) => r.cwd), ['/tmp', '~']);
 });
+
+test('같은 세션 이어하기 중복 방지: 동시 요청도, 이미 떠 있어도 409', async () => {
+  const live = [];
+  const t = {
+    list: async () => live.map((name) => ({ name, cwd: HOME, created: 1 })),
+    start: async (name) => { await new Promise((r) => setTimeout(r, 30)); live.push(name); },
+    kill: async (name) => { live.splice(live.indexOf(name), 1); },
+    capture: async () => '', sendKeys: async () => {},
+  };
+  const s2 = createServer({ token: 't0k', tmux: t, home: HOME,
+    listPast: async () => [{ id: 'abc', cwd: HOME, title: 't', mtime: 1 }],
+    claudeNew: (n) => ['c', n], claudeResume: (id, n) => ['c', id, n] });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  const b2 = `http://127.0.0.1:${s2.address().port}`;
+  const go = () => fetch(b2 + '/api/sessions/resume', { method: 'POST', headers: H, body: JSON.stringify({ id: 'abc' }) }).then((r) => r.status);
+  try {
+    assert.deepEqual((await Promise.all([go(), go(), go()])).sort(), [200, 409, 409]);
+    assert.equal(await go(), 409); // 이미 실행 중
+    await t.kill(live[0]);
+    assert.equal(await go(), 200); // 닫은 뒤엔 다시 가능
+  } finally { s2.close(); }
+});

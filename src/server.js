@@ -22,6 +22,8 @@ const fails = new Map(); // ip -> [timestamps]
 const WINDOW = 60_000, MAX_FAILS = 10;
 const recent = (ip) => { const t = (fails.get(ip) || []).filter((x) => Date.now() - x < WINDOW); fails.set(ip, t); return t; };
 
+const resumed = new Map(); // 세션 id -> tmux 이름 (이어하기 중복 방지)
+
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
 export function createServer({ token, tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
@@ -54,8 +56,14 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume, h
       const past = (await listPast(undefined, 1000)).find((p) => p.id === id);
       const dir = past && resolveCwd(past.cwd, home);
       if (!dir) throw new HttpError(400, '이어할 세션을 찾을 수 없습니다');
+      const prev = resumed.get(id);
+      if (prev && (prev === 'pending' || (await tmux.list()).some((x) => x.name === prev))) {
+        throw new HttpError(409, '이미 이어서 실행 중인 세션입니다');
+      }
       const name = newName();
-      await tmux.start(name, dir, claudeResume(id, name));
+      resumed.set(id, 'pending');
+      try { await tmux.start(name, dir, claudeResume(id, name)); } catch (e) { resumed.delete(id); throw e; }
+      resumed.set(id, name);
       return { name };
     },
     'POST /api/sessions/trust': async (req) => {
