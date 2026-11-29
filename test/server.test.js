@@ -156,3 +156,31 @@ test('같은 세션 이어하기 중복 방지: 동시 요청도, 이미 떠 있
     assert.equal(await go(), 200); // 닫은 뒤엔 다시 가능
   } finally { s2.close(); }
 });
+
+import crypto from 'node:crypto';
+test('포털 서명 링크 → 쿠키 → 토큰 없이 API', async () => {
+  const key = 'k'.repeat(64);
+  const s2 = createServer({ token: 't0k', linkKey: key, tmux, home: HOME, listPast: async () => [], claudeNew: () => [], claudeResume: () => [] });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  const b = `http://127.0.0.1:${s2.address().port}`;
+  const sign = (kind, e) => crypto.createHmac('sha256', key).update(`${kind}.${e}`).digest('hex');
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  try {
+    const bad = await fetch(`${b}/?t=${exp}.${'0'.repeat(64)}`, { redirect: 'manual' });
+    assert.equal(bad.status, 403);
+    const old = Math.floor(Date.now() / 1000) - 5;
+    assert.equal((await fetch(`${b}/?t=${old}.${sign('link', old)}`, { redirect: 'manual' })).status, 403);
+    const far = Math.floor(Date.now() / 1000) + 86400;
+    assert.equal((await fetch(`${b}/?t=${far}.${sign('link', far)}`, { redirect: 'manual' })).status, 403);
+    const ok = await fetch(`${b}/?t=${exp}.${sign('link', exp)}`, { redirect: 'manual' });
+    assert.equal(ok.status, 302);
+    const ck = ok.headers.get('set-cookie');
+    assert.match(ck, /HttpOnly; Secure; SameSite=Strict/);
+    const cookie = ck.split(';')[0];
+    assert.equal((await fetch(b + '/api/sessions', { headers: { cookie } })).status, 401); // X-Panel 헤더 없음
+    assert.equal((await fetch(b + '/api/sessions', { headers: { cookie, 'x-panel': '1' } })).status, 200);
+    assert.equal((await fetch(b + '/api/sessions', { headers: { cookie: 'panel_s=1.' + '0'.repeat(64), 'x-panel': '1' } })).status, 401);
+    // 링크용 서명을 쿠키로 못 쓴다
+    assert.equal((await fetch(b + '/api/sessions', { headers: { cookie: `panel_s=${exp}.${sign('link', exp)}`, 'x-panel': '1' } })).status, 401);
+  } finally { s2.close(); }
+});

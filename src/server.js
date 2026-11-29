@@ -26,7 +26,11 @@ const resumed = new Map(); // 세션 id -> tmux 이름 (이어하기 중복 방�
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-export function createServer({ token, tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
+const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('hex');
+const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
+const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
+
+export function createServer({ token, linkKey = '', tmux, listPast, claudeNew, claudeResume, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -81,6 +85,17 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume, h
     },
   };
 
+  // 포털이 서명해 준 링크(?t=만료.서명, 5분)로 들어오면 12시간짜리 쿠키를 준다. linkKey는 서버마다 다른 파생 키.
+  const goodSig = (kind, exp, sig) => {
+    const e = Number(exp);
+    return Number.isFinite(e) && /^[0-9a-f]{64}$/.test(sig || '') && safeEqual(sig, hmac(linkKey, `${kind}.${exp}`));
+  };
+  const cookieOk = (req) => {
+    if (!linkKey || req.headers['x-panel'] !== '1') return false; // 커스텀 헤더 필수 — 다른 사이트의 몰래 요청 차단
+    const [exp, sig] = cookieOf(req, COOKIE).split('.');
+    return goodSig('cookie', exp, sig) && Number(exp) > Date.now() / 1000;
+  };
+
   return http.createServer(async (req, res) => {
     const send = (code, body, type = 'application/json; charset=utf-8') => {
       res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -88,6 +103,16 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume, h
     };
     try {
       const path = req.url.split('?')[0];
+      const link = new URL(req.url, 'http://x').searchParams.get('t');
+      if (req.method === 'GET' && path === '/' && link && linkKey) {
+        const [exp, sig] = link.split('.');
+        const now = Date.now() / 1000;
+        if (!goodSig('link', exp, sig) || Number(exp) < now || Number(exp) > now + LINK_MAX) return send(403, '링크가 만료됐어요. 대곽나루에서 다시 눌러 주세요.', 'text/plain; charset=utf-8');
+        const c = String(Math.floor(now) + COOKIE_TTL);
+        res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store',
+          'Set-Cookie': `${COOKIE}=${c}.${hmac(linkKey, `cookie.${c}`)}; Max-Age=${COOKIE_TTL}; Path=/; HttpOnly; Secure; SameSite=Strict` });
+        return res.end();
+      }
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
         return send(200, readFileSync(INDEX, 'utf8'), 'text/html; charset=utf-8');
       }
@@ -96,7 +121,7 @@ export function createServer({ token, tmux, listPast, claudeNew, claudeResume, h
       const ip = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress);
       if (recent(ip).length >= MAX_FAILS) return send(429, { error: '시도가 너무 많습니다. 잠시 후 다시' });
       const auth = req.headers.authorization || '';
-      if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token)) { recent(ip).push(Date.now()); return send(401, { error: '인증 실패' }); }
+      if (!cookieOk(req) && (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), token))) { recent(ip).push(Date.now()); return send(401, { error: '인증 실패' }); }
       send(200, await handler(req));
     } catch (e) {
       if (e instanceof HttpError) return send(e.code, { error: e.message });
@@ -116,7 +141,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const host = process.env.PANEL_HOST || '127.0.0.1';
   const port = Number(process.env.PANEL_PORT || 8787);
   createServer({
-    token, tmux: createTmux(),
+    token, linkKey: process.env.PANEL_LINK_KEY || '', tmux: createTmux(),
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
   }).listen(port, host, () => console.log(`panel on http://${host}:${port}`));
