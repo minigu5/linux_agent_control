@@ -1,1 +1,72 @@
-<!doctype html><title>x</title>
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>세션 패널</title>
+<style>
+:root{--bg:#fff;--fg:#111;--mut:#666;--line:#ddd;--btn:#111;--btnfg:#fff;--bad:#c00}
+@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--mut:#999;--line:#333;--btn:#eee;--btnfg:#111;--bad:#f66}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif}
+h2{font-size:14px;color:var(--mut);margin:24px 0 8px}
+input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;margin-bottom:8px}
+button{padding:12px 16px;font-size:16px;border:0;border-radius:8px;background:var(--btn);color:var(--btnfg)}
+button.full{width:100%}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
+.row div{min-width:0;flex:1}.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s{color:var(--mut);font-size:13px}
+#err{color:var(--bad);min-height:1.4em}
+</style>
+</head>
+<body>
+<div id="err"></div>
+<input id="token" type="password" placeholder="토큰" autocomplete="off">
+<input id="cwd" placeholder="작업 폴더 (예: /home/kasm-user)">
+<button class="full" id="new">새 세션</button>
+<h2>실행 중</h2><div id="running"></div>
+<h2>이전 세션</h2><div id="past"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k){ try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch {} },
+};
+$('token').value = store.get('token'); $('cwd').value = store.get('cwd');
+$('token').onchange = () => { store.set('token', $('token').value); load(); };
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + $('token').value, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+const act = async (fn) => { try { $('err').textContent = ''; await fn(); await load(); } catch (e) { $('err').textContent = e.message; } };
+const row = (title, sub, label, onclick) => {
+  const d = document.createElement('div'); d.className = 'row';
+  const t = document.createElement('div');
+  const a = document.createElement('div'); a.className = 't'; a.textContent = title;
+  const b = document.createElement('div'); b.className = 's t'; b.textContent = sub;
+  t.append(a, b);
+  const btn = document.createElement('button'); btn.textContent = label; btn.onclick = onclick;
+  d.append(t, btn); return d;
+};
+async function load() {
+  if (!$('token').value) return;
+  try {
+    const { running, past } = await api('/api/sessions');
+    $('err').textContent = '';
+    $('running').replaceChildren(...(running.length ? running.map((s) =>
+      row(s.name, s.cwd, '닫기', () => confirm('닫을까요?') && act(() => api('/api/sessions/close', { name: s.name })))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
+    $('past').replaceChildren(...past.map((p) =>
+      row(p.title, p.cwd, '이어하기', () => act(() => api('/api/sessions/resume', { id: p.id })))));
+  } catch (e) { $('err').textContent = e.message; }
+}
+$('new').onclick = () => { store.set('cwd', $('cwd').value); act(() => api('/api/sessions', { cwd: $('cwd').value })); };
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>
