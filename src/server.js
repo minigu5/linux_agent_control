@@ -1,6 +1,6 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolveCwd, listDirs, tilde } from './paths.js';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,19 @@ const fails = new Map(); // ip -> [timestamps]
 const WINDOW = 60_000, MAX_FAILS = 10;
 const recent = (ip) => { const t = (fails.get(ip) || []).filter((x) => Date.now() - x < WINDOW); fails.set(ip, t); return t; };
 
+// 패널 밖(예: 따로 띄운 `claude /rc`)에서 같은 세션을 이미 쓰면 RC가 서로 뺏어(4090) 둘 다 끊긴다.
+const ACTIVE_MS = 45_000;
+function runningElsewhereDefault(id) {
+  try {
+    for (const pid of readdirSync('/proc')) {
+      if (!/^\d+$/.test(pid)) continue;
+      let argv; try { argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch { continue; }
+      if (/(^|\/)claude$/.test(argv[0]) && argv.includes(id)) return true;
+    }
+  } catch { /* /proc 없음 */ }
+  return false;
+}
+
 const resumed = new Map(); // 세션 id -> tmux 이름 (이어하기 중복 방지)
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
@@ -30,7 +43,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, runningElsewhere = runningElsewhereDefault, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -61,6 +74,9 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
       const past = (await listPast(undefined, 1000)).find((p) => p.id === id);
       const dir = past && resolveCwd(past.cwd, home);
       if (!dir) throw new HttpError(400, '이어할 세션을 찾을 수 없습니다');
+      if (Date.now() - past.mtime < ACTIVE_MS || runningElsewhere(id)) {
+        throw new HttpError(409, '다른 곳에서 쓰고 있는 세션입니다. 같은 세션을 두 곳에서 열면 원격 제어(RC)가 서로 끊깁니다');
+      }
       const prev = resumed.get(id);
       if (prev && (prev === 'pending' || (await tmux.list()).some((x) => x.name === prev))) {
         throw new HttpError(409, '이미 이어서 실행 중인 세션입니다');

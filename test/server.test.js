@@ -184,3 +184,17 @@ test('포털 서명 링크 → 쿠키 → 토큰 없이 API', async () => {
     assert.equal((await fetch(b + '/api/sessions', { headers: { cookie: `panel_s=${exp}.${sign('link', exp)}`, 'x-panel': '1' } })).status, 401);
   } finally { s2.close(); }
 });
+
+test('resume: 다른 곳(패널 밖 /rc 등)에서 쓰는 세션은 409', async () => {
+  const s2 = createServer({ token: 't0k', tmux, home: HOME,
+    listPast: async () => [{ id: 'fresh', cwd: HOME, title: 't', mtime: Date.now() - 5_000 }, { id: 'old', cwd: HOME, title: 't', mtime: Date.now() - 600_000 }, { id: 'argv', cwd: HOME, title: 't', mtime: 1 }],
+    claudeNew: (n) => ['c', n], claudeResume: (id, n) => ['c', id, n], runningElsewhere: (id) => id === 'argv' });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  const b2 = `http://127.0.0.1:${s2.address().port}`;
+  const go = (id) => fetch(b2 + '/api/sessions/resume', { method: 'POST', headers: H, body: JSON.stringify({ id }) }).then((r) => r.status);
+  try {
+    assert.equal(await go('fresh'), 409);  // 최근 45초 안에 기록이 갱신됨 = 어딘가에서 쓰는 중
+    assert.equal(await go('argv'), 409);   // 실행 중인 claude 인자에 같은 id
+    assert.equal(await go('old'), 200);    // 한동안 조용하면 이어하기 가능
+  } finally { s2.close(); }
+});
