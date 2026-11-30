@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 
 const ID_RE = /^[A-Za-z0-9-]+$/;
+const FAVICON = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'favicon.svg');
 const INDEX = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'index.html');
 
 const safeEqual = (a, b) => {
@@ -164,6 +165,7 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
         return send(200, readFileSync(INDEX, 'utf8').replace('__AUTH_URL__', encodeURI(authUrl)), 'text/html; charset=utf-8');
       }
+      if (req.method === 'GET' && path === '/favicon.svg') return send(200, readFileSync(FAVICON, 'utf8'), 'image/svg+xml');
       const handler = routes[`${req.method} ${path}`];
       if (!handler) return send(404, { error: '없는 주소' });
       const ip = String(req.headers['cf-connecting-ip'] || req.socket.remoteAddress);
