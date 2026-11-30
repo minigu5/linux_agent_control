@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -35,17 +36,24 @@ function runningElsewhereDefault(id) {
   return false;
 }
 
-// tmux 이름 → claude 세션 id: 실행 중인 `claude ... --remote-control <이름> --resume|--session-id <id>` 인자에서 읽는다.
+// tmux 이름 → claude 세션 id: 그 tmux 창의 프로세스 자손 중 `claude ... --resume|--session-id <id>`를 찾는다.
+// (--remote-control에 이름을 넘기면 claude.ai에 cc-… 이름이 그대로 보여서, 이름 없이 띄우고 프로세스 계통으로 찾는다.)
 function sessionIdOfDefault(name) {
   try {
+    const panePid = execFileSync('tmux', ['list-panes', '-t', name, '-F', '#{pane_pid}'], { encoding: 'utf8' }).split('\n')[0].trim();
+    if (!panePid) return '';
+    const ppid = (pid) => { try { return readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) \S+ /, '').split(' ')[0]; } catch { return ''; } };
     for (const pid of readdirSync('/proc')) {
       if (!/^\d+$/.test(pid)) continue;
       let a; try { a = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch { continue; }
-      if (!/(^|\/)claude$/.test(a[0]) || a[a.indexOf('--remote-control') + 1] !== name) continue;
+      if (!/(^|\/)claude$/.test(a[0])) continue;
+      let q = pid, ok = false;
+      for (let n = 0; n < 8 && q && q !== '0' && q !== '1'; n++) { if (q === panePid) { ok = true; break; } q = ppid(q); }
+      if (!ok) continue;
       const i = a.findIndex((x) => x === '--resume' || x === '--session-id');
       if (i >= 0) return a[i + 1] || '';
     }
-  } catch { /* /proc 없음 */ }
+  } catch { /* tmux·/proc 없음 */ }
   return '';
 }
 
