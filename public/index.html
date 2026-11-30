@@ -81,7 +81,7 @@ async function load() {
     const { running, past } = await api('/api/sessions');
     $('err').textContent = '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
-      row(s.name, s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
+      row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
         s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     $('past').replaceChildren(...past.map((p) =>
       row(p.title, p.cwd, mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })))));

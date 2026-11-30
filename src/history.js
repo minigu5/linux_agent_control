@@ -19,20 +19,45 @@ async function readHead(file) {
   } finally { await fh.close(); }
 }
 
-async function describe(file, id, mtime) {
-  let cwd = '', title = NO_TITLE;
+async function readTail(file) {
+  const fh = await open(file, 'r');
   try {
-    for (const line of (await readHead(file)).split('\n')) {
+    const { size } = await fh.stat();
+    const start = Math.max(0, size - HEAD_BYTES);
+    const buf = Buffer.alloc(size - start);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, start);
+    return buf.subarray(0, bytesRead).toString('utf8');
+  } finally { await fh.close(); }
+}
+
+// 시스템이 끼워 넣은 글(<local-command-caveat>·<system-reminder>), 첨부 경로, 컨텍스트 표는 제목으로 쓰지 않는다.
+const isNoise = (t) => t.startsWith('<') || t.startsWith('@"') || t.startsWith('## Context Usage');
+const aiTitleOf = (text, last) => {
+  let found = '';
+  for (const line of text.split('\n')) {
+    if (!line.includes('"ai-title"')) continue;
+    let o; try { o = JSON.parse(line); } catch { continue; }
+    if (o?.type === 'ai-title' && o.aiTitle) found = o.aiTitle;
+  }
+  return found || last;
+};
+
+async function describe(file, id, mtime) {
+  let cwd = '', title = NO_TITLE, ai = '';
+  try {
+    const head = await readHead(file);
+    for (const line of head.split('\n')) {
       let o; try { o = JSON.parse(line); } catch { continue; }
       if (o?.cwd && !cwd) cwd = o.cwd;
       if (o?.type === 'user' && title === NO_TITLE) {
         const t = textOf(o.message?.content).replace(/\s+/g, ' ').trim();
-        if (t) title = t.slice(0, 60);
+        if (t && !isNoise(t)) title = t.slice(0, 60);
       }
-      if (cwd && title !== NO_TITLE) break;
     }
+    ai = aiTitleOf(head, '');
+    ai = aiTitleOf(await readTail(file), ai);   // 제목은 대화가 진행되며 뒤쪽에 갱신된다
   } catch { /* 읽기 실패는 빈 항목으로 */ }
-  return { id, cwd, title, mtime };
+  return { id, cwd, title: (ai || title).slice(0, 60), mtime };
 }
 
 export async function listPast(projectsDir, limit = 30) {

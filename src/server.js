@@ -35,6 +35,20 @@ function runningElsewhereDefault(id) {
   return false;
 }
 
+// tmux 이름 → claude 세션 id: 실행 중인 `claude ... --remote-control <이름> --resume|--session-id <id>` 인자에서 읽는다.
+function sessionIdOfDefault(name) {
+  try {
+    for (const pid of readdirSync('/proc')) {
+      if (!/^\d+$/.test(pid)) continue;
+      let a; try { a = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch { continue; }
+      if (!/(^|\/)claude$/.test(a[0]) || a[a.indexOf('--remote-control') + 1] !== name) continue;
+      const i = a.findIndex((x) => x === '--resume' || x === '--session-id');
+      if (i >= 0) return a[i + 1] || '';
+    }
+  } catch { /* /proc 없음 */ }
+  return '';
+}
+
 const resumed = new Map(); // 세션 id -> tmux 이름 (이어하기 중복 방지)
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
@@ -43,7 +57,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, runningElsewhere = runningElsewhereDefault, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -54,7 +68,14 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
     'GET /api/sessions': async () => {
       const running = await tmux.list();
       for (const s of running) s.needsTrust = TRUST_RE.test(await tmux.capture(s.name).catch(() => ''));
-      const past = await listPast();
+      const all = await listPast(undefined, 300);
+      const byId = new Map(all.map((p) => [p.id, p]));
+      const live = new Set();
+      for (const s of running) {
+        s.id = sessionIdOf(s.name); s.title = byId.get(s.id)?.title || '';
+        if (s.id) live.add(s.id);
+      }
+      const past = all.filter((p) => !live.has(p.id)).slice(0, 30);   // 실행 중인 세션은 이전 목록에서 뺀다
       for (const x of [...running, ...past]) x.cwd = tilde(x.cwd, home);
       return { running, past };
     },

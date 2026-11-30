@@ -37,3 +37,14 @@ test('limit 적용, 제목 60자 제한', async () => {
   const r = await listPast(root);
   assert.equal(r[0].title.length, 60);
 });
+
+test('제목: 마지막 ai-title(꼬리에 있어도) > 첫 사용자 말, 시스템 잡음은 건너뜀', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hist2-')); const p = join(root, '-w'); mkdirSync(p);
+  const u = (t) => JSON.stringify({ type: 'user', cwd: '/w', message: { content: t } });
+  const big = JSON.stringify({ type: 'assistant', pad: 'x'.repeat(200_000) });
+  writeFileSync(join(p, 'ai.jsonl'), [u('첫 말'), JSON.stringify({ type: 'ai-title', aiTitle: '옛 제목' }), big, JSON.stringify({ type: 'ai-title', aiTitle: '새 제목' })].join('\n') + '\n');
+  writeFileSync(join(p, 'noise.jsonl'), [u('<local-command-caveat>x</local-command-caveat>'), u('<system-reminder>y</system-reminder>'), u('진짜 질문')].join('\n') + '\n');
+  const r = Object.fromEntries((await listPast(root)).map((x) => [x.id, x]));
+  assert.equal(r.ai.title, '새 제목');
+  assert.equal(r.noise.title, '진짜 질문');
+});

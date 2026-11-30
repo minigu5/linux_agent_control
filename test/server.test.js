@@ -198,3 +198,17 @@ test('resume: 다른 곳(패널 밖 /rc 등)에서 쓰는 세션은 409', async 
     assert.equal(await go('old'), 200);    // 한동안 조용하면 이어하기 가능
   } finally { s2.close(); }
 });
+
+test('GET /api/sessions: 실행 중엔 세션 제목, 이전 세션에선 실행 중인 것 제외', async () => {
+  const t = { list: async () => [{ name: 'cc-r1', cwd: HOME, created: 1 }, { name: 'cc-r2', cwd: HOME, created: 2 }], capture: async () => '', start: async () => {}, kill: async () => {}, sendKeys: async () => {} };
+  const s2 = createServer({ token: 't0k', tmux: t, home: HOME,
+    listPast: async () => [{ id: 'S1', cwd: HOME, title: '첫 세션 제목', mtime: 3 }, { id: 'S2', cwd: HOME, title: '다른 세션', mtime: 2 }, { id: 'S3', cwd: HOME, title: '쉬는 세션', mtime: 1 }],
+    claudeNew: () => [], claudeResume: () => [], sessionIdOf: (name) => ({ 'cc-r1': 'S1' })[name] || '' });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  try {
+    const j = await (await fetch(`http://127.0.0.1:${s2.address().port}/api/sessions`, { headers: H })).json();
+    assert.equal(j.running[0].title, '첫 세션 제목');
+    assert.equal(j.running[1].title, '');             // id를 모르면 빈 제목(화면에서 이름으로 대체)
+    assert.deepEqual(j.past.map((x) => x.id), ['S2', 'S3']);
+  } finally { s2.close(); }
+});
