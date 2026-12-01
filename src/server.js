@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolveCwd, listDirs, tilde } from './paths.js';
 import { createMeta } from './meta.js';
+import { TRUST_RE } from './trust.js';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 
@@ -17,7 +18,6 @@ const safeEqual = (a, b) => {
   const y = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(x, y);
 };
-const TRUST_RE = /trust this folder|one you trust/;
 const NAME_RE = /^cc-[A-Za-z0-9-]+$/;
 const newName = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
 
@@ -205,6 +205,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { listPast, listIds } = await import('./history.js');
   const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
   const { createSupervisor } = await import('./supervisor.js');
+  const { createAutoTrust } = await import('./trust.js');
   const token = process.env.PANEL_TOKEN;
   if (!token) { console.error('PANEL_TOKEN 환경변수가 필요합니다'); process.exit(1); }
   const projects = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
@@ -217,6 +218,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     statePath: process.env.PANEL_STATE || join(homedir(), '.panel-state.json'), enabled: process.env.PANEL_AUTORESUME !== '0',
   });
   const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();
+  if (process.env.PANEL_AUTOTRUST !== '0') {
+    const autoTrust = createAutoTrust({ tmux });
+    setInterval(() => autoTrust.tick().catch((e) => console.error('autotrust', e.message)), 2000).unref();
+  }
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
     supervisor, meta: createMeta(process.env.PANEL_META || join(homedir(), '.panel-meta.json')), listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
