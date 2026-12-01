@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolveCwd, listDirs, tilde } from './paths.js';
+import { createMeta } from './meta.js';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 
@@ -66,7 +67,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -74,19 +75,27 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
   });
 
   const routes = {
-    'GET /api/sessions': async () => {
+    'GET /api/sessions': async (req) => {
       const running = await tmux.list();
       for (const s of running) s.needsTrust = TRUST_RE.test(await tmux.capture(s.name).catch(() => ''));
-      const all = await listPast(undefined, 300);
+      const all = await listPast(undefined, 1000);
+      const ids = await listIds();
+      if (ids) meta.prune(ids);   // Claude가 오래된 대화 기록을 지우면 우리 쪽 설정도 같이 지운다
       const byId = new Map(all.map((p) => [p.id, p]));
       const live = new Set();
       for (const s of running) {
-        s.id = sessionIdOf(s.name); s.title = byId.get(s.id)?.title || '';
+        s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || '';
         if (s.id) live.add(s.id);
       }
-      const past = all.filter((p) => !live.has(p.id)).slice(0, 200);   // 실행 중인 세션은 이전 목록에서 뺀다
+      const showHidden = new URL(req.url, 'http://x').searchParams.get('hidden') === '1';
+      const past = all.filter((p) => !live.has(p.id)).map((p) => {   // 실행 중인 세션은 이전 목록에서 뺀다
+        const m = meta.get(p.id);
+        return { ...p, title: m.name || p.title, renamed: !!m.name, pinned: !!m.pinned, hidden: !!m.hidden };
+      }).filter((p) => showHidden || !p.hidden);
+      past.sort((a, b) => Number(b.pinned) - Number(a.pinned));   // 고정은 항상 앞(안정 정렬이라 그 안에선 최신순 유지)
+      past.splice(300);
       for (const x of [...running, ...past]) x.cwd = tilde(x.cwd, home);
-      return { running, past };
+      return { running, past, hiddenCount: meta.hiddenCount() };
     },
     'GET /api/dirs': async (req) => listDirs(new URL(req.url, 'http://x').searchParams.get('path') || '~/', home),
     'POST /api/sessions': async (req) => {
@@ -117,6 +126,16 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       resumed.set(id, name);
       supervisor?.track(name, { id, cwd: dir });
       return { name };
+    },
+    'POST /api/sessions/meta': async (req) => {
+      const { id, name, pinned, hidden } = await readBody(req);
+      if (typeof id !== 'string' || !ID_RE.test(id)) throw new HttpError(400, '세션 id가 올바르지 않습니다');
+      const patch = {};
+      if (name !== undefined) { if (typeof name !== 'string') throw new HttpError(400, '이름이 올바르지 않습니다'); patch.name = name.replace(/\s+/g, ' ').trim().slice(0, 60); }
+      if (pinned !== undefined) patch.pinned = pinned === true;
+      if (hidden !== undefined) patch.hidden = hidden === true;
+      meta.set(id, patch);
+      return { ok: true };
     },
     'POST /api/sessions/trust': async (req) => {
       const { name } = await readBody(req);
@@ -183,7 +202,7 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
 if (import.meta.url === `file://${process.argv[1]}`) {
   const { homedir } = await import('node:os');
   const { createTmux } = await import('./tmux.js');
-  const { listPast } = await import('./history.js');
+  const { listPast, listIds } = await import('./history.js');
   const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
   const { createSupervisor } = await import('./supervisor.js');
   const token = process.env.PANEL_TOKEN;
@@ -200,7 +219,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
-    supervisor, token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
+    supervisor, meta: createMeta(process.env.PANEL_META || join(homedir(), '.panel-meta.json')), listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
   }).listen(port, host, () => {

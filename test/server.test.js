@@ -212,3 +212,16 @@ test('GET /api/sessions: 실행 중엔 세션 제목, 이전 세션에선 실행
     assert.deepEqual(j.past.map((x) => x.id), ['S2', 'S3']);
   } finally { s2.close(); }
 });
+
+test('세션 설정: 이름·고정·숨기기, 숨김은 기본 목록에서 빠지고 hidden=1이면 보임', async () => {
+  assert.equal((await post('/api/sessions/meta', { id: 'abc', name: '  내   이름 ', pinned: true })).status, 200);
+  assert.equal((await post('/api/sessions/meta', { id: 'h1', hidden: true })).status, 200);
+  let j = await (await fetch(base + '/api/sessions', { headers: H })).json();
+  assert.deepEqual(j.past.map((p) => [p.id, p.title, p.pinned]), [['abc', '내 이름', true]]);
+  assert.equal(j.hiddenCount, 1);
+  j = await (await fetch(base + '/api/sessions?hidden=1', { headers: H })).json();
+  assert.equal(j.past.find((p) => p.id === 'h1').hidden, true);
+  assert.equal((await post('/api/sessions/meta', { id: 'bad id!', pinned: true })).status, 400);
+  await post('/api/sessions/meta', { id: 'abc', name: '', pinned: false });
+  await post('/api/sessions/meta', { id: 'h1', hidden: false });
+});

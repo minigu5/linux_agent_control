@@ -17,6 +17,7 @@ button.full{width:100%}
 .row div{min-width:0;flex:1}.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .s{color:var(--mut);font-size:13px}
 #view{margin-left:8px}#view button{padding:4px 10px;font-size:13px;background:transparent;color:var(--mut);border:1px solid var(--line)}#view button.on{background:var(--btn);color:var(--btnfg);border-color:var(--btn)}
+button.sm{padding:6px 10px;font-size:13px}button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line)}.menu{display:flex;gap:8px;padding:0 0 10px;flex-wrap:wrap}.dim{opacity:.55}.ghostb{margin-top:12px;background:transparent;color:var(--mut);border:1px solid var(--line);font-size:13px;padding:8px 12px}
 details{border-bottom:1px solid var(--line)}summary{padding:12px 0;display:flex;gap:8px;align-items:baseline;cursor:pointer}summary .t{flex:1;font-weight:600}details .row:last-child{border-bottom:0}
 input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow button{white-space:nowrap}
 #picker{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding:16px;box-sizing:border-box}
@@ -40,7 +41,7 @@ input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow
   <div class="pf"><button id="pcancel">취소</button><button id="pok">여기로 선택</button></div>
 </div>
 <h2>실행 중</h2><div id="running"></div>
-<h2>이전 세션 <span id="view"><button data-v="time">시간순</button><button data-v="dir">폴더별</button></span></h2><div id="past"></div>
+<h2>이전 세션 <span id="view"><button data-v="time">시간순</button><button data-v="dir">폴더별</button></span></h2><input id="q" placeholder="제목·폴더 검색" autocomplete="off"><div id="past"></div><button id="hidtoggle" class="ghostb" hidden></button>
 <script>
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -80,19 +81,42 @@ const row = (title, sub, btn, extra) => {
   d.append(t, ...(extra ? [extra] : []), btn); return d;
 };
 let openGroups;   // 펼친 폴더(5초마다 다시 그려도 유지)
-let pastData = [], pview = store.get('pview') === 'dir' ? 'dir' : 'time';
-const pastRow = (p, withDir) => row(p.title, (withDir && p.cwd ? p.cwd + ' · ' : '') + new Date(p.mtime).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-  mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })));
+let pastData = [], hiddenCount = 0, showHidden = store.get('showHidden') === '1', q = '', pview = store.get('pview') === 'dir' ? 'dir' : 'time';
+const menuOpen = new Set();   // ⋯ 메뉴를 펼친 세션(5초마다 다시 그려도 유지)
+const smallBtn = (label, key, fn) => { const b = mkbtn(label, key, fn); b.className = 'sm'; return b; };
+const setMeta = (id, patch) => api('/api/sessions/meta', { id, ...patch });
+function pastRow(p, withDir) {
+  const when = new Date(p.mtime).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const r = row((p.pinned ? '📌 ' : '') + p.title, (withDir && p.cwd ? p.cwd + ' · ' : '') + when + (p.hidden ? ' · 숨김' : ''),
+    mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })));
+  const more = document.createElement('button'); more.className = 'sm ghost'; more.textContent = '⋯';
+  more.onclick = () => { menuOpen.has(p.id) ? menuOpen.delete(p.id) : menuOpen.add(p.id); renderPast(); };
+  r.insertBefore(more, r.lastChild);
+  if (p.hidden) r.classList.add('dim');
+  if (!menuOpen.has(p.id)) return r;
+  const m = document.createElement('div'); m.className = 'menu';
+  m.append(
+    smallBtn(p.pinned ? '고정 해제' : '고정', 'pin:' + p.id, () => setMeta(p.id, { pinned: !p.pinned })),
+    smallBtn('이름 바꾸기', 'ren:' + p.id, async () => { const n = prompt('새 이름 (비우면 원래 제목)', p.renamed ? p.title : ''); if (n !== null) await setMeta(p.id, { name: n }); }),
+    smallBtn(p.hidden ? '숨김 해제' : '숨기기', 'hide:' + p.id, () => setMeta(p.id, { hidden: !p.hidden })),
+  );
+  const w = document.createElement('div'); w.append(r, m); return w;
+}
 function renderPast() {
   for (const b of document.querySelectorAll('#view button')) b.classList.toggle('on', b.dataset.v === pview);
-  if (!pastData.length) { $('past').replaceChildren(Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })); return; }
-  if (pview === 'time') { $('past').replaceChildren(...pastData.map((p) => pastRow(p, true))); return; }
-  const groups = new Map();   // 폴더별로 묶는다(목록이 최신순이라 폴더 순서도 최근 쓴 순)
-  for (const p of pastData) { const k = p.cwd || '(폴더 모름)'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
-  if (!openGroups) openGroups = new Set([groups.keys().next().value]);   // 처음엔 가장 최근 폴더만 펼침
+  $('hidtoggle').hidden = !hiddenCount && !showHidden;
+  $('hidtoggle').textContent = showHidden ? '숨긴 세션 가리기' : `숨긴 세션 ${hiddenCount}개 보기`;
+  const needle = q.trim().toLowerCase();
+  const list = needle ? pastData.filter((p) => (p.title + ' ' + p.cwd).toLowerCase().includes(needle)) : pastData;
+  if (!list.length) { $('past').replaceChildren(Object.assign(document.createElement('div'), { className: 's', textContent: needle ? '검색 결과 없음' : '없음' })); return; }
+  if (pview === 'time') { $('past').replaceChildren(...list.map((p) => pastRow(p, true))); return; }
+  const groups = new Map();   // 폴더별로 묶는다. 고정은 맨 위 '📌 고정' 묶음, 나머지는 최근 쓴 폴더 순
+  for (const p of list.filter((x) => x.pinned)) { if (!groups.has('📌 고정')) groups.set('📌 고정', []); groups.get('📌 고정').push(p); }
+  for (const p of list.filter((x) => !x.pinned)) { const k = p.cwd || '(폴더 모름)'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+  if (!openGroups) openGroups = new Set([groups.keys().next().value]);   // 처음엔 맨 위 묶음만 펼침
   $('past').replaceChildren(...[...groups].map(([cwd, items]) => {
-    const d = document.createElement('details'); d.open = openGroups.has(cwd);
-    d.ontoggle = () => { d.open ? openGroups.add(cwd) : openGroups.delete(cwd); };
+    const d = document.createElement('details'); d.open = needle ? true : openGroups.has(cwd);
+    d.ontoggle = () => { if (!needle) d.open ? openGroups.add(cwd) : openGroups.delete(cwd); };
     const sm = document.createElement('summary');
     sm.append(Object.assign(document.createElement('span'), { className: 't', textContent: cwd, title: cwd }), Object.assign(document.createElement('span'), { className: 's', textContent: items.length + '개' }));
     d.append(sm, ...items.map((p) => pastRow(p, false)));
@@ -100,14 +124,16 @@ function renderPast() {
   }));
 }
 for (const b of document.querySelectorAll('#view button')) b.onclick = () => { pview = b.dataset.v; store.set('pview', pview); renderPast(); };
+$('q').oninput = () => { q = $('q').value; renderPast(); };
+$('hidtoggle').onclick = () => { showHidden = !showHidden; store.set('showHidden', showHidden ? '1' : ''); load(); };
 async function load() {
   try {
-    const { running, past } = await api('/api/sessions');
+    const { running, past, hiddenCount: hc } = await api('/api/sessions' + (showHidden ? '?hidden=1' : ''));
     $('err').textContent = '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
         s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
-    pastData = past; renderPast();
+    pastData = past; hiddenCount = hc; renderPast();
   } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }
 }
 let dt;

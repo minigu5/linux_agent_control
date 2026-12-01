@@ -42,7 +42,15 @@ const aiTitleOf = (text, last) => {
   return found || last;
 };
 
+const cache = new Map();   // 파일 → {mtime, 결과}. 안 바뀐 파일은 다시 읽지 않는다
 async function describe(file, id, mtime) {
+  const hit = cache.get(file);
+  if (hit && hit.mtime === mtime) return hit.v;
+  const v = await describeRead(file, id, mtime);
+  cache.set(file, { mtime, v });
+  return v;
+}
+async function describeRead(file, id, mtime) {
   let cwd = '', title = NO_TITLE, ai = '';
   try {
     const head = await readHead(file);
@@ -74,4 +82,16 @@ export async function listPast(projectsDir, limit = 30) {
   }
   files.sort((a, b) => b.mtime - a.mtime);
   return Promise.all(files.slice(0, limit).map((x) => describe(x.f, x.id, x.mtime)));
+}
+
+// 디스크에 남아 있는 세션 id 전체. 폴더를 못 읽으면 null(호출한 쪽이 정리를 건너뛰게).
+export async function listIds(projectsDir) {
+  let dirs;
+  try { dirs = await readdir(projectsDir); } catch { return null; }
+  const ids = new Set();
+  for (const d of dirs) {
+    let names; try { names = await readdir(join(projectsDir, d)); } catch { continue; }
+    for (const n of names) if (n.endsWith('.jsonl')) ids.add(n.slice(0, -6));
+  }
+  return ids;
 }

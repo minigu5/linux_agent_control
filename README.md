@@ -21,6 +21,8 @@
 - 새 세션 = tmux 세션 `cc-*` 하나 = `claude --remote-control` 하나.
 - 이전 세션 = `~/.claude/projects/*/*.jsonl`. [이어하기]는 그 세션의 폴더에서 `claude --resume <id>`.
 - 닫기 = `tmux kill-session`.
+- 이전 세션마다 ⋯ 메뉴: 고정(맨 위)·이름 바꾸기·숨기기. 제목·폴더 검색, 시간순/폴더별 보기. 이 설정은 `~/.panel-meta.json`(`PANEL_META`)에 따로 저장한다.
+- Claude Code는 `cleanupPeriodDays`(기본 30일, 공식 문서로 재확인 필요)보다 오래된 대화 기록을 지운다. 패널은 목록을 조회할 때마다 기록이 사라진 세션의 고정·이름·숨김 설정도 같이 지운다.
 
 ## 개발
 `npm test` (의존성 없음, Node 20+).
