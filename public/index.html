@@ -16,6 +16,8 @@ button.full{width:100%}
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
 .row div{min-width:0;flex:1}.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .s{color:var(--mut);font-size:13px}
+#view{margin-left:8px}#view button{padding:4px 10px;font-size:13px;background:transparent;color:var(--mut);border:1px solid var(--line)}#view button.on{background:var(--btn);color:var(--btnfg);border-color:var(--btn)}
+details{border-bottom:1px solid var(--line)}summary{padding:12px 0;display:flex;gap:8px;align-items:baseline;cursor:pointer}summary .t{flex:1;font-weight:600}details .row:last-child{border-bottom:0}
 input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow button{white-space:nowrap}
 #picker{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding:16px;box-sizing:border-box}
 #picker[hidden]{display:none}
@@ -38,7 +40,7 @@ input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow
   <div class="pf"><button id="pcancel">취소</button><button id="pok">여기로 선택</button></div>
 </div>
 <h2>실행 중</h2><div id="running"></div>
-<h2>이전 세션</h2><div id="past"></div>
+<h2>이전 세션 <span id="view"><button data-v="time">시간순</button><button data-v="dir">폴더별</button></span></h2><div id="past"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -77,6 +79,27 @@ const row = (title, sub, btn, extra) => {
   t.append(a, b);
   d.append(t, ...(extra ? [extra] : []), btn); return d;
 };
+let openGroups;   // 펼친 폴더(5초마다 다시 그려도 유지)
+let pastData = [], pview = store.get('pview') === 'dir' ? 'dir' : 'time';
+const pastRow = (p, withDir) => row(p.title, (withDir && p.cwd ? p.cwd + ' · ' : '') + new Date(p.mtime).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+  mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })));
+function renderPast() {
+  for (const b of document.querySelectorAll('#view button')) b.classList.toggle('on', b.dataset.v === pview);
+  if (!pastData.length) { $('past').replaceChildren(Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })); return; }
+  if (pview === 'time') { $('past').replaceChildren(...pastData.map((p) => pastRow(p, true))); return; }
+  const groups = new Map();   // 폴더별로 묶는다(목록이 최신순이라 폴더 순서도 최근 쓴 순)
+  for (const p of pastData) { const k = p.cwd || '(폴더 모름)'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+  if (!openGroups) openGroups = new Set([groups.keys().next().value]);   // 처음엔 가장 최근 폴더만 펼침
+  $('past').replaceChildren(...[...groups].map(([cwd, items]) => {
+    const d = document.createElement('details'); d.open = openGroups.has(cwd);
+    d.ontoggle = () => { d.open ? openGroups.add(cwd) : openGroups.delete(cwd); };
+    const sm = document.createElement('summary');
+    sm.append(Object.assign(document.createElement('span'), { className: 't', textContent: cwd, title: cwd }), Object.assign(document.createElement('span'), { className: 's', textContent: items.length + '개' }));
+    d.append(sm, ...items.map((p) => pastRow(p, false)));
+    return d;
+  }));
+}
+for (const b of document.querySelectorAll('#view button')) b.onclick = () => { pview = b.dataset.v; store.set('pview', pview); renderPast(); };
 async function load() {
   try {
     const { running, past } = await api('/api/sessions');
@@ -84,8 +107,7 @@ async function load() {
     $('running').replaceChildren(...(running.length ? running.map((s) =>
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
         s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
-    $('past').replaceChildren(...past.map((p) =>
-      row(p.title, p.cwd, mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })))));
+    pastData = past; renderPast();
   } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }
 }
 let dt;

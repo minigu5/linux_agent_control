@@ -84,7 +84,7 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
         s.id = sessionIdOf(s.name); s.title = byId.get(s.id)?.title || '';
         if (s.id) live.add(s.id);
       }
-      const past = all.filter((p) => !live.has(p.id)).slice(0, 30);   // 실행 중인 세션은 이전 목록에서 뺀다
+      const past = all.filter((p) => !live.has(p.id)).slice(0, 200);   // 실행 중인 세션은 이전 목록에서 뺀다
       for (const x of [...running, ...past]) x.cwd = tilde(x.cwd, home);
       return { running, past };
     },
