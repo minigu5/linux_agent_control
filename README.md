@@ -9,6 +9,14 @@
    - `PANEL_HOST` 기본값은 `127.0.0.1`(밖에서 안 보임). 폰에서 쓰려면 Tailscale IP로 바인딩.
 3. 폰 브라우저에서 `http://<Tailscale IP>:8787` → 토큰 입력.
 
+## 인증
+- 기본: `PANEL_TOKEN`(토큰 입력). 외부 서비스에 의존하지 않는다.
+- 선택: 다른 서비스가 서명한 링크로 로그인시키려면 `PANEL_LINK_KEY`(서명 키), `PANEL_AUTH_URL`(인증을 시작하는 주소), `PANEL_AUTH_LABEL`(버튼 글자, 기본 "링크로 인증하기")을 설정한다. 설정하지 않으면 이 기능은 꺼져 있다.
+
+## 비슷한 프로젝트와 차이
+[purplemux](https://github.com/9018/purplemux)·[Agentboard](https://github.com/gbasin/agentboard)·[Codeman](https://github.com/Ark0N/Codeman)·[CloudCLI UI](https://github.com/siteboon/claudecodeui) 등은 웹에서 터미널·대화 화면을 직접 보여 준다.
+이 패널은 화면을 만들지 않고 `claude --remote-control`로 세션을 띄워 **대화는 Claude 앱**에서 하고, 패널은 열기·닫기·이어하기(폴더별 이전 세션 목록)만 맡는다. 그래서 작고 의존성이 없다.
+
 ## 동작
 - 새 세션 = tmux 세션 `cc-*` 하나 = `claude --remote-control` 하나.
 - 이전 세션 = `~/.claude/projects/*/*.jsonl`. [이어하기]는 그 세션의 폴더에서 `claude --resume <id>`.

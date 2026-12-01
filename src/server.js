@@ -66,7 +66,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir() }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -156,14 +156,14 @@ export function createServer({ token, linkKey = '', authUrl = '', tmux, listPast
       if (req.method === 'GET' && path === '/' && link && linkKey) {
         const [exp, sig] = link.split('.');
         const now = Date.now() / 1000;
-        if (!goodSig('link', exp, sig) || Number(exp) < now || Number(exp) > now + LINK_MAX) return send(403, '링크가 만료됐어요. 대곽나루에서 다시 눌러 주세요.', 'text/plain; charset=utf-8');
+        if (!goodSig('link', exp, sig) || Number(exp) < now || Number(exp) > now + LINK_MAX) return send(403, '링크가 만료됐어요. 인증 링크를 다시 받아 주세요.', 'text/plain; charset=utf-8');
         const c = String(Math.floor(now) + COOKIE_TTL);
         res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store',
           'Set-Cookie': `${COOKIE}=${c}.${hmac(linkKey, `cookie.${c}`)}; Max-Age=${COOKIE_TTL}; Path=/; HttpOnly; Secure; SameSite=Strict` });
         return res.end();
       }
       if (req.method === 'GET' && (path === '/' || path === '/index.html')) {
-        return send(200, readFileSync(INDEX, 'utf8').replace('__AUTH_URL__', encodeURI(authUrl)), 'text/html; charset=utf-8');
+        return send(200, readFileSync(INDEX, 'utf8').replace('__AUTH_URL__', encodeURI(authUrl)).replace('__AUTH_LABEL__', (authLabel || '링크로 인증하기').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)), 'text/html; charset=utf-8');
       }
       if (req.method === 'GET' && path === '/favicon.svg') return send(200, readFileSync(FAVICON, 'utf8'), 'image/svg+xml');
       const handler = routes[`${req.method} ${path}`];
@@ -200,7 +200,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
-    supervisor, token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', tmux,
+    supervisor, token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
   }).listen(port, host, () => {
