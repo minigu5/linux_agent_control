@@ -43,3 +43,14 @@ test('capture / sendKeys', async () => {
   assert.deepEqual(calls[1], ['tmux', 'send-keys', '-t', 'cc-a', 'Down', 'Enter']);
   await assert.rejects(t.sendKeys('x;y', ['Enter']), /bad name/);
 });
+
+test('list: 로그인 전용 세션은 목록에서 뺀다', async () => {
+  const { run } = mk(() => 'cc-a|/w|1\ncc-authlogin|/w|2\n');
+  assert.deepEqual((await createTmux(run).list()).map((s) => s.name), ['cc-a']);
+});
+
+test('capture: join이면 줄바꿈된 긴 주소를 잇는 -J', async () => {
+  const { run, calls } = mk(() => 'x');
+  await createTmux(run).capture('cc-a', { join: true });
+  assert.deepEqual(calls[0], ['tmux', 'capture-pane', '-p', '-J', '-t', 'cc-a']);
+});

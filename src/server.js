@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { resolveCwd, listDirs, tilde } from './paths.js';
 import { createMeta } from './meta.js';
 import { TRUST_RE } from './trust.js';
+import { createAuth } from './auth.js';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 
@@ -67,7 +68,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir() }) {
+export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir(), auth = createAuth({ tmux, home }) }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -144,6 +145,16 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       await tmux.sendKeys(name, ['Down', 'Enter']);
       return { ok: true };
     },
+    'GET /api/auth': async () => auth.state(),
+    'POST /api/auth/login': async () => { await auth.login(); return { ok: true }; },
+    'POST /api/auth/code': async (req) => {
+      const r = await auth.code((await readBody(req)).code);
+      if (r === 'bad') throw new HttpError(400, '코드 모양이 올바르지 않습니다');
+      if (r === 'none') throw new HttpError(409, '코드를 기다리는 로그인이 없습니다. 로그인을 다시 시작하세요');
+      return { ok: true };
+    },
+    'POST /api/auth/cancel': async () => { await auth.cancel(); return { ok: true }; },
+    'POST /api/auth/logout': async () => { await auth.logout(); return { ok: true }; },
     'POST /api/sessions/close': async (req) => {
       const { name } = await readBody(req);
       if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');

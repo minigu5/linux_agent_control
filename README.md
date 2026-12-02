@@ -13,6 +13,9 @@
 - 기본: `PANEL_TOKEN`(토큰 입력). 외부 서비스에 의존하지 않는다.
 - 선택: 다른 서비스가 서명한 링크로 로그인시키려면 `PANEL_LINK_KEY`(서명 키), `PANEL_AUTH_URL`(인증을 시작하는 주소), `PANEL_AUTH_LABEL`(버튼 글자, 기본 "링크로 인증하기")을 설정한다. 설정하지 않으면 이 기능은 꺼져 있다.
 
+## Claude 계정 전환
+패널 맨 위 계정 칸에서 현재 계정(이메일·플랜)을 보고 로그아웃·로그인할 수 있다. 로그인은 `claude auth login`을 전용 tmux 세션(`cc-authlogin`)에서 돌려, 패널에 뜬 링크를 폰에서 열어 허용한 뒤 나온 코드를 붙여넣으면 끝난다. 로그아웃하면 실행 중인 세션도 계정을 잃어 멈춘다.
+
 ## 비슷한 프로젝트와 차이
 [purplemux](https://github.com/9018/purplemux)·[Agentboard](https://github.com/gbasin/agentboard)·[Codeman](https://github.com/Ark0N/Codeman)·[CloudCLI UI](https://github.com/siteboon/claudecodeui) 등은 웹에서 터미널·대화 화면을 직접 보여 준다.
 이 패널은 화면을 만들지 않고 `claude --remote-control`로 세션을 띄워 **대화는 Claude 앱**에서 하고, 패널은 열기·닫기·이어하기(폴더별 이전 세션 목록)만 맡는다. 그래서 작고 의존성이 없다.

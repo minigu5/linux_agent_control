@@ -9,6 +9,7 @@ const HOME = mkdtempSync(join(tmpdir(), 'home-'));
 for (const d of ['a', 'ab', 'b', '.hid', 'a/sub']) mkdirSync(join(HOME, d), { recursive: true });
 writeFileSync(join(HOME, 'file.txt'), 'x');
 
+const authCalls = [];
 let srv, base; const killed = [], started = [], keys = [];
 const tmux = {
   list: async () => [{ name: 'cc-a', cwd: '/tmp', created: 1 }, { name: 'cc-h', cwd: HOME + '/a', created: 2 }],
@@ -25,6 +26,7 @@ before(async () => {
     token: 't0k', tmux, home: HOME,
     listPast: async () => [{ id: 'abc', cwd: '/tmp', title: 't', mtime: 1 }, { id: 'h1', cwd: HOME, title: 'h', mtime: 0 }],
     claudeNew: (n) => ['claude', n], claudeResume: (id, n) => ['claude', id, n],
+    auth: { state: async () => ({ loggedIn: true, email: 'a@b.c', login: null }), login: async () => { authCalls.push('login'); }, cancel: async () => { authCalls.push('cancel'); }, logout: async () => { authCalls.push('logout'); }, code: async (c) => (c === 'bad' ? 'bad' : c === 'none' ? 'none' : (authCalls.push('code:' + c), 'ok')) },
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -224,4 +226,16 @@ test('세션 설정: 이름·고정·숨기기, 숨김은 기본 목록에서 �
   assert.equal((await post('/api/sessions/meta', { id: 'bad id!', pinned: true })).status, 400);
   await post('/api/sessions/meta', { id: 'abc', name: '', pinned: false });
   await post('/api/sessions/meta', { id: 'h1', hidden: false });
+});
+
+test('계정: 상태 조회·로그인·코드·취소·로그아웃', async () => {
+  assert.equal((await (await fetch(base + '/api/auth', { headers: H })).json()).email, 'a@b.c');
+  assert.equal((await fetch(base + '/api/auth')).status, 401);
+  assert.equal((await post('/api/auth/login', {})).status, 200);
+  assert.equal((await post('/api/auth/code', { code: 'abc#d' })).status, 200);
+  assert.equal((await post('/api/auth/code', { code: 'bad' })).status, 400);
+  assert.equal((await post('/api/auth/code', { code: 'none' })).status, 409);
+  assert.equal((await post('/api/auth/cancel', {})).status, 200);
+  assert.equal((await post('/api/auth/logout', {})).status, 200);
+  assert.deepEqual(authCalls, ['login', 'code:abc#d', 'cancel', 'logout']);
 });

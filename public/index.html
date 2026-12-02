@@ -25,6 +25,7 @@ input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow
 .ph{display:flex;gap:8px;align-items:center;margin-bottom:8px}.ph .t{flex:1;font-weight:600}
 #plist{flex:1;overflow:auto}.pitem{padding:14px 4px;border-bottom:1px solid var(--line)}
 .pf{display:flex;gap:8px;padding-top:8px}.pf button{flex:1}
+#acct{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}#acct .t{font-weight:600}#acct .menu{padding:8px 0 0}#acct input{margin:8px 0 0}#acct a{color:var(--fg)}
 #err{color:var(--bad);min-height:1.4em}
 </style>
 </head>
@@ -32,6 +33,16 @@ input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow
 <div id="err"></div>
 <a id="auth" hidden class="full" href="__AUTH_URL__" style="display:block;text-align:center;padding:12px;border:1px solid var(--line);border-radius:8px;margin:8px 0;color:var(--fg)">__AUTH_LABEL__</a>
 <input id="token" hidden type="password" placeholder="토큰" autocomplete="off">
+<div id="acct" hidden>
+  <div class="t" id="who"></div><div class="s" id="plan"></div>
+  <div class="menu" id="acts"></div>
+  <div id="loginbox" hidden>
+    <div class="s" id="lstep"></div>
+    <a id="llink" target="_blank" rel="noopener noreferrer" hidden>① 로그인 페이지 열기</a>
+    <input id="lcode" placeholder="② 로그인 후 나온 코드를 붙여넣기" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+    <div class="menu"><button class="sm" id="lok" hidden>코드 확인</button><button class="sm ghost" id="lcancel">취소</button></div>
+  </div>
+</div>
 <div class="cwdrow"><input id="cwd" list="dl" placeholder="작업 폴더 (예: ~/work)" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="browse">찾아보기</button></div>
 <datalist id="dl"></datalist>
 <button class="full" id="new">새 세션</button>
@@ -134,8 +145,31 @@ async function load() {
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
         s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     pastData = past; hiddenCount = hc; renderPast();
+    await loadAuth().catch(() => {});
   } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }
 }
+let loginStarted = 0;   // 로그인을 막 시작한 시각(창이 뜨기 전 잠깐 login:null이어도 '시작 중'으로 본다)
+async function loadAuth() {
+  const a = await api('/api/auth');
+  $('acct').hidden = false;
+  $('who').textContent = a.loggedIn ? (a.email || '로그인됨') : '로그아웃됨';
+  $('plan').textContent = a.loggedIn ? [a.plan, a.method].filter(Boolean).join(' · ') : '세션을 열려면 로그인하세요';
+  if (a.login) loginStarted = 0;   // 창이 떴으니 '시작 중' 유예는 끝
+  const busy = a.login || (loginStarted && Date.now() - loginStarted < 15000);
+  $('acts').replaceChildren(...(busy ? [] : [
+    mkbtn(a.loggedIn ? '다른 계정으로 로그인' : '로그인', 'login', async () => { loginStarted = Date.now(); await api('/api/auth/login', {}); }),
+    ...(a.loggedIn ? [mkbtn('로그아웃', 'logout', async () => {
+      if (confirm('로그아웃할까요?\n실행 중인 세션도 계정이 없어져 멈춥니다.')) await api('/api/auth/logout', {});
+    })] : []),
+  ].map((b) => { b.className = 'sm' + (b.textContent === '로그아웃' ? ' ghost' : ''); return b; })));
+  $('loginbox').hidden = !busy;
+  const l = a.login;
+  $('llink').hidden = !(l && l.url); if (l && l.url) $('llink').href = l.url;
+  $('lcode').hidden = $('lok').hidden = !(l && l.waiting);
+  $('lstep').textContent = !l ? '로그인 창을 여는 중…' : !l.url ? '주소를 기다리는 중…' : l.waiting ? '로그인 페이지에서 허용한 뒤, 화면에 나오는 코드를 아래에 붙여넣으세요' : '확인 중…';
+}
+$('lok').onclick = () => act('lcode', async () => { await api('/api/auth/code', { code: $('lcode').value.trim() }); $('lcode').value = ''; }, $('lok'));
+$('lcancel').onclick = () => act('lcancel', async () => { loginStarted = 0; await api('/api/auth/cancel', {}); });
 let dt;
 $('cwd').oninput = () => { clearTimeout(dt); dt = setTimeout(async () => {
   try { const j = await api('/api/dirs?path=' + encodeURIComponent($('cwd').value));
