@@ -42,6 +42,10 @@ const aiTitleOf = (text, last) => {
   return found || last;
 };
 
+// 대화 기록에 남는 claude.ai 세션 주소. 제목과 달리 안 바뀌므로 claude.ai의 같은 세션을 찾는 열쇠로 쓴다.
+const URL_RE = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+/g;
+const urlOf = (text, last) => (text.match(URL_RE) || []).pop() || last;
+
 const cache = new Map();   // 파일 → {mtime, 결과}. 안 바뀐 파일은 다시 읽지 않는다
 async function describe(file, id, mtime) {
   const hit = cache.get(file);
@@ -51,7 +55,7 @@ async function describe(file, id, mtime) {
   return v;
 }
 async function describeRead(file, id, mtime) {
-  let cwd = '', title = NO_TITLE, ai = '';
+  let cwd = '', title = NO_TITLE, ai = '', claudeUrl = '';
   try {
     const head = await readHead(file);
     for (const line of head.split('\n')) {
@@ -63,9 +67,12 @@ async function describeRead(file, id, mtime) {
       }
     }
     ai = aiTitleOf(head, '');
-    ai = aiTitleOf(await readTail(file), ai);   // 제목은 대화가 진행되며 뒤쪽에 갱신된다
+    claudeUrl = urlOf(head, '');
+    const tail = await readTail(file);
+    ai = aiTitleOf(tail, ai);   // 제목은 대화가 진행되며 뒤쪽에 갱신된다
+    claudeUrl = urlOf(tail, claudeUrl);
   } catch { /* 읽기 실패는 빈 항목으로 */ }
-  return { id, cwd, title: (ai || title).slice(0, 60), mtime };
+  return { id, cwd, title: (ai || title).slice(0, 60), mtime, claudeUrl };
 }
 
 export async function listPast(projectsDir, limit = 30) {

@@ -85,7 +85,7 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       const byId = new Map(all.map((p) => [p.id, p]));
       const live = new Set();
       for (const s of running) {
-        s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || '';
+        s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || ''; s.claudeUrl = byId.get(s.id)?.claudeUrl || '';
         if (s.id) live.add(s.id);
       }
       const showHidden = new URL(req.url, 'http://x').searchParams.get('hidden') === '1';

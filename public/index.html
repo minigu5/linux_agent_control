@@ -17,7 +17,7 @@ button.full{width:100%}
 .row div{min-width:0;flex:1}.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .s{color:var(--mut);font-size:13px}
 #view{margin-left:8px}#view button{padding:4px 10px;font-size:13px;background:transparent;color:var(--mut);border:1px solid var(--line)}#view button.on{background:var(--btn);color:var(--btnfg);border-color:var(--btn)}
-button.sm{padding:6px 10px;font-size:13px}button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line)}.menu{display:flex;gap:8px;padding:0 0 10px;flex-wrap:wrap}.dim{opacity:.55}.ghostb{margin-top:12px;background:transparent;color:var(--mut);border:1px solid var(--line);font-size:13px;padding:8px 12px}
+button.sm,a.sm{padding:6px 10px;font-size:13px}a.sm{border-radius:8px;text-decoration:none;white-space:nowrap;display:inline-block}a.ghost{color:var(--mut);border:1px solid var(--line)}button.ghost{background:transparent;color:var(--mut);border:1px solid var(--line)}.menu{display:flex;gap:8px;padding:0 0 10px;flex-wrap:wrap}.dim{opacity:.55}.ghostb{margin-top:12px;background:transparent;color:var(--mut);border:1px solid var(--line);font-size:13px;padding:8px 12px}
 details{border-bottom:1px solid var(--line)}summary{padding:12px 0;display:flex;gap:8px;align-items:baseline;cursor:pointer}summary .t{flex:1;font-weight:600}details .row:last-child{border-bottom:0}
 input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow button{white-space:nowrap}
 #picker{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;padding:16px;box-sizing:border-box}
@@ -94,6 +94,7 @@ const row = (title, sub, btn, extra) => {
 let openGroups;   // 펼친 폴더(5초마다 다시 그려도 유지)
 let pastData = [], hiddenCount = 0, showHidden = store.get('showHidden') === '1', q = '', pview = store.get('pview') === 'dir' ? 'dir' : 'time';
 const menuOpen = new Set();   // ⋯ 메뉴를 펼친 세션(5초마다 다시 그려도 유지)
+const ccLink = (u) => { if (!/^https:\/\/claude\.ai\//.test(u || '')) return null; const a = document.createElement('a'); a.className = 'sm ghost'; a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'claude.ai'; return a; };
 const smallBtn = (label, key, fn) => { const b = mkbtn(label, key, fn); b.className = 'sm'; return b; };
 const setMeta = (id, patch) => api('/api/sessions/meta', { id, ...patch });
 function pastRow(p, withDir) {
@@ -102,6 +103,7 @@ function pastRow(p, withDir) {
     mkbtn('이어하기', 'resume:' + p.id, () => api('/api/sessions/resume', { id: p.id })));
   const more = document.createElement('button'); more.className = 'sm ghost'; more.textContent = '⋯';
   more.onclick = () => { menuOpen.has(p.id) ? menuOpen.delete(p.id) : menuOpen.add(p.id); renderPast(); };
+  const cl = ccLink(p.claudeUrl); if (cl) r.insertBefore(cl, r.lastChild);
   r.insertBefore(more, r.lastChild);
   if (p.hidden) r.classList.add('dim');
   if (!menuOpen.has(p.id)) return r;
@@ -143,7 +145,7 @@ async function load() {
     $('err').textContent = '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
-        s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : null)) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
+        (s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : ccLink(s.claudeUrl)))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     pastData = past; hiddenCount = hc; renderPast();
     await loadAuth().catch(() => {});
   } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }

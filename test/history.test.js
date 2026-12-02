@@ -48,3 +48,13 @@ test('제목: 마지막 ai-title(꼬리에 있어도) > 첫 사용자 말, 시�
   assert.equal(r.ai.title, '새 제목');
   assert.equal(r.noise.title, '진짜 질문');
 });
+
+test('대화 기록 속 claude.ai 세션 주소를 뽑는다(가장 마지막 것)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hist-'));
+  const p = join(root, '-w'); mkdirSync(p);
+  writeFileSync(join(p, 'a.jsonl'), JSON.stringify({ type: 'system', cwd: '/w', content: 'active https://claude.ai/code/session_AAA111' }) + '\n' + JSON.stringify({ type: 'system', content: 'https://claude.ai/code/session_BBB222' }) + '\n');
+  writeFileSync(join(p, 'b.jsonl'), JSON.stringify({ type: 'user', cwd: '/w', message: { content: 'hi' } }) + '\n');
+  const r = Object.fromEntries((await listPast(root)).map((x) => [x.id, x]));
+  assert.equal(r.a.claudeUrl, 'https://claude.ai/code/session_BBB222');
+  assert.equal(r.b.claudeUrl, '');
+});
