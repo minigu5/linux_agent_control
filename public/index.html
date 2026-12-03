@@ -193,7 +193,32 @@ $('up').onclick = () => pick($('up').dataset.to + '/');
 $('pcancel').onclick = () => { $('picker').hidden = true; };
 $('pok').onclick = () => { $('cwd').value = pcur === '/' ? '/' : pcur + '/'; $('picker').hidden = true; };
 $('new').onclick = () => { store.set('cwd', $('cwd').value); act('new', () => api('/api/sessions', { cwd: $('cwd').value }), $('new')); };
-load(); setInterval(load, 5000);
+// 폴링 절약(2026-12-03): 숨은 탭은 쉬고, 입력이 없으면 5초 → 20초(2분 뒤) → 60초(10분 뒤). 로그인 진행 중엔 5초 유지.
+// 입력이 오거나 탭이 다시 보이면 바로 한 번 읽는다. dshs.dev 서울 중계 하루 한도를 아끼려는 것.
+let lastInput = Date.now(), pollTimer = 0;
+const pollGap = () => {
+  if (!$('loginbox').hidden) return 5000;
+  const idle = Date.now() - lastInput;
+  return idle > 600000 ? 60000 : idle > 120000 ? 20000 : 5000;
+};
+async function pollTick() {
+  clearTimeout(pollTimer);
+  if (document.visibilityState === 'visible') await load();
+  pollTimer = setTimeout(pollTick, pollGap());
+}
+let lastMove = 0;
+for (const t of ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel']) {
+  addEventListener(t, () => {
+    const now = Date.now();
+    if (t === 'pointermove' && now - lastMove < 1000) return;
+    lastMove = now;
+    const wasIdle = now - lastInput > 120000;
+    lastInput = now;
+    if (wasIdle) pollTick();
+  }, { passive: true, capture: true });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollTick(); });
+pollTick();
 </script>
 </body>
 </html>
