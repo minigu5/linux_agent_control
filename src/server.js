@@ -238,6 +238,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const autoTrust = createAutoTrust({ tmux });
     setInterval(() => autoTrust.tick().catch((e) => console.error('autotrust', e.message)), 2000).unref();
   }
+  if (process.env.PANEL_AUTOCONTINUE !== '0') {
+    const { createLimitResumer } = await import('./limits.js');
+    const resumer = createLimitResumer({ tmux, projectsDir: projects,
+      idsByTmux: () => readClaudeSessions(process.env.CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions')) });
+    setInterval(() => resumer.tick().catch((e) => console.error('limits', e.message)), 30_000).unref();
+  }
+
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
     supervisor, meta: createMeta(process.env.PANEL_META || join(homedir(), '.panel-meta.json')), listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
