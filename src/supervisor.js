@@ -9,7 +9,7 @@ const DEFAULT_PROMPT = '서버 재시작이나 오류로 작업이 중간에 끊
 const MAX_TRIES = 3, TRY_WINDOW = 10 * 60_000;
 
 export function createSupervisor({
-  tmux, listPast, claudeResume, newName, statePath, home,
+  tmux, listPast, claudeResume, newName, statePath, home, idsByTmux = () => new Map(),
   now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = console.log, prompt = DEFAULT_PROMPT, enabled = true, readyWaitMs = 90_000, staggerMs = 3000,
 }) {
@@ -36,12 +36,12 @@ export function createSupervisor({
   const forget = (name) => { if (state.sessions[name]) { delete state.sessions[name]; save(); } };
 
   // 같은 폴더에서 도는 세션이 하나뿐이면 그 폴더의 가장 최근 대화 파일이 이 세션의 것이다.
-  const refreshIds = async (running) => {
+  const refreshIds = async (running, only = null) => {
     const byCwd = new Map();
     for (const s of running) { const e = state.sessions[s.name]; if (e) byCwd.set(e.cwd, [...(byCwd.get(e.cwd) || []), s.name]); }
     const past = await listPast(undefined, 80).catch(() => []);
     for (const [cwd, names] of byCwd) {
-      if (names.length !== 1) continue;
+      if (names.length !== 1 || (only && !only.has(names[0]))) continue;
       const newest = past.filter((p) => p.cwd === cwd).sort((a, b) => b.mtime - a.mtime)[0];
       const e = state.sessions[names[0]];
       if (newest && newest.id !== e.id) { e.id = newest.id; }
@@ -109,7 +109,12 @@ export function createSupervisor({
       const pane = await tmux.capture(s.name).catch(() => null);
       if (pane !== null) state.sessions[s.name].busy = BUSY_RE.test(pane);
     }
-    if (tickCount++ % 12 === 0 || Object.values(state.sessions).some((e) => !e.id)) await refreshIds(running);
+    let known = new Map();
+    try { known = idsByTmux(); } catch { /* 없으면 짐작으로 */ }
+    for (const s of running) { const id = known.get(s.name); if (id) state.sessions[s.name].id = id; }
+    const unknown = running.filter((s) => !known.has(s.name));
+    if (unknown.length && (tickCount % 12 === 0 || unknown.some((s) => !state.sessions[s.name].id))) await refreshIds(running, new Set(unknown.map((s) => s.name)));
+    tickCount++;
     for (const [name, entry] of Object.entries({ ...state.sessions })) {
       if (alive.has(name) || stopping) continue;
       if (entry.busy) await recover(name, entry);          // 작업 중에 사라짐 → 끊긴 것

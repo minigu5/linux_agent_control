@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSupervisor } from '../src/supervisor.js';
 
-function setup({ running = [], panes = {}, state } = {}) {
+function setup({ running = [], panes = {}, state, idsByTmux, listPast = async () => [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sup-'));
   const statePath = join(dir, 'state.json');
   if (state) writeFileSync(statePath, JSON.stringify(state));
@@ -19,7 +19,7 @@ function setup({ running = [], panes = {}, state } = {}) {
     sendKeys: async (name, k) => calls.push(['keys', name, k]),
   };
   const sup = createSupervisor({
-    tmux, statePath, listPast: async () => [], newName: () => `cc-new${++n}`,
+    tmux, statePath, listPast, idsByTmux, newName: () => `cc-new${++n}`,
     claudeResume: (id, name) => ['claude', '--resume', id, '--remote-control', name],
     sleep: async () => {}, log: () => {}, staggerMs: 0,
   });
@@ -96,4 +96,22 @@ test('id를 모르면 건너뛴다', async () => {
   const { sup, calls } = setup({ state: { sessions: { 'cc-a': { id: '', cwd: '/w', busy: true, tries: [] } } } });
   await sup.recoverAll();
   assert.equal(calls.length, 0);
+});
+
+test('tick: claude가 쓴 세션 파일의 id를 쓴다(같은 폴더에 세션 둘이어도)', async () => {
+  const ids = new Map([['cc-a', 'A1'], ['cc-b', 'B1']]);
+  const { sup } = setup({ running: ['cc-a', 'cc-b'], idsByTmux: () => ids });
+  await sup.tick();
+  assert.equal(sup.snapshot().sessions['cc-a'].id, 'A1');
+  assert.equal(sup.snapshot().sessions['cc-b'].id, 'B1');
+  ids.set('cc-a', 'A2');                                // /clear 등으로 대화 id가 바뀜
+  await sup.tick();
+  assert.equal(sup.snapshot().sessions['cc-a'].id, 'A2');
+});
+
+test('tick: 세션 파일에 없는 세션만 폴더 짐작 — 같은 폴더의 다른 세션 대화를 가져오지 않는다', async () => {
+  const listPast = async () => [{ id: 'A1', cwd: '/w', mtime: 2 }];
+  const { sup } = setup({ running: ['cc-a', 'cc-b'], idsByTmux: () => new Map([['cc-a', 'A1']]), listPast });
+  await sup.tick();
+  assert.equal(sup.snapshot().sessions['cc-b'].id, '');
 });

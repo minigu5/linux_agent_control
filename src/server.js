@@ -216,6 +216,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { listPast, listIds } = await import('./history.js');
   const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
   const { createSupervisor } = await import('./supervisor.js');
+  const { readClaudeSessions } = await import('./claude-sessions.js');
   const { createAutoTrust } = await import('./trust.js');
   const token = process.env.PANEL_TOKEN;
   if (!token) { console.error('PANEL_TOKEN 환경변수가 필요합니다'); process.exit(1); }
@@ -229,6 +230,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const newName_ = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
   const supervisor = createSupervisor({
     tmux, listPast: (_d, limit = 30) => listPast(projects, limit), claudeResume: CLAUDE_RESUME, newName: newName_,
+    idsByTmux: () => readClaudeSessions(process.env.CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions')),
     statePath: process.env.PANEL_STATE || join(homedir(), '.panel-state.json'), enabled: process.env.PANEL_AUTORESUME !== '0',
   });
   const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();
