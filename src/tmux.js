@@ -10,7 +10,7 @@ const execFileRun = (cmd, args) =>
     });
   });
 
-export function createTmux(run = execFileRun) {
+export function createTmux(run = execFileRun, wrap = async () => []) {
   const check = (name) => { if (!NAME_RE.test(name)) throw new Error('bad name'); };
   return {
     async list() {
@@ -27,7 +27,7 @@ export function createTmux(run = execFileRun) {
         return { name, cwd, created: Number(created) };
       }).filter((s) => s.name.startsWith('cc-') && s.name !== LOGIN_NAME);
     },
-    async start(name, cwd, argv) { check(name); await run('tmux', ['new-session', '-d', '-s', name, '-c', cwd, ...argv]); },
+    async start(name, cwd, argv) { check(name); await run('tmux', ['new-session', '-d', '-s', name, '-c', cwd, ...(await wrap(name)), ...argv]); },
     async capture(name, { join = false } = {}) { check(name); return String(await run('tmux', ['capture-pane', '-p', ...(join ? ['-J'] : []), '-t', name])); },
     async sendKeys(name, keys) { check(name); await run('tmux', ['send-keys', '-t', name, ...keys]); },
     async sendText(name, text) { check(name); await run('tmux', ['send-keys', '-l', '-t', name, text]); },

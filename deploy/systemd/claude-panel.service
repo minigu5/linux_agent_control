@@ -1,0 +1,12 @@
+[Unit]
+Description=Claude session panel
+After=network-online.target
+[Service]
+User=dshs
+WorkingDirectory=/home/dshs/Project/linux_agent_control
+EnvironmentFile=/home/dshs/.panel.env
+Environment=HOME=/home/dshs
+ExecStart=/home/dshs/Project/linux_agent_control/scripts/start-panel.sh
+Restart=always
+[Install]
+WantedBy=multi-user.target

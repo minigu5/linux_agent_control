@@ -54,3 +54,9 @@ test('capture: join이면 줄바꿈된 긴 주소를 잇는 -J', async () => {
   await createTmux(run).capture('cc-a', { join: true });
   assert.deepEqual(calls[0], ['tmux', 'capture-pane', '-p', '-J', '-t', 'cc-a']);
 });
+
+test('start: wrap이 준 접두사를 명령 앞에 붙인다', async () => {
+  const { run, calls } = mk(() => '');
+  await createTmux(run, async (n) => ['/w.sh', `/cg/sess-${n}`]).start('cc-x', '/tmp', ['claude']);
+  assert.deepEqual(calls[0], ['tmux', 'new-session', '-d', '-s', 'cc-x', '-c', '/tmp', '/w.sh', '/cg/sess-cc-x', 'claude']);
+});

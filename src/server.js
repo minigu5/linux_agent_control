@@ -222,7 +222,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const projects = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
   const host = process.env.PANEL_HOST || '127.0.0.1';
   const port = Number(process.env.PANEL_PORT || 8787);
-  const tmux = createTmux();
+  const { createCgroup } = await import('./cgroup.js');
+  const cgroup = createCgroup({ max: process.env.PANEL_SESSION_MEM_MAX ?? '8G' });
+  cgroup.setup();
+  const tmux = createTmux(undefined, (name) => cgroup.wrap(name));
   const newName_ = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
   const supervisor = createSupervisor({
     tmux, listPast: (_d, limit = 30) => listPast(projects, limit), claudeResume: CLAUDE_RESUME, newName: newName_,
