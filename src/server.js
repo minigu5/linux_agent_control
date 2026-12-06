@@ -68,7 +68,7 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
-export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, home = homedir(), auth = createAuth({ tmux, home }) }) {
+export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, bridgeUrls = () => new Map(), home = homedir(), auth = createAuth({ tmux, home }) }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -88,8 +88,9 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       if (ids) meta.prune(ids);   // Claude가 오래된 대화 기록을 지우면 우리 쪽 설정도 같이 지운다
       const byId = new Map(all.map((p) => [p.id, p]));
       const live = new Set();
+      let bridges = new Map(); try { bridges = bridgeUrls(); } catch { /* 없으면 대화 기록 것으로 */ }
       for (const s of running) {
-        s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || ''; s.claudeUrl = byId.get(s.id)?.claudeUrl || '';
+        s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || ''; s.claudeUrl = bridges.get(s.name) || byId.get(s.id)?.claudeUrl || '';
         if (s.id) live.add(s.id);
       }
       const showHidden = new URL(req.url, 'http://x').searchParams.get('hidden') === '1';
@@ -127,7 +128,7 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       }
       const name = newName();
       resumed.set(id, 'pending');
-      try { await tmux.start(name, dir, claudeResume(id, name)); } catch (e) { resumed.delete(id); throw e; }
+      try { await tmux.start(name, dir, claudeResume(id, name, meta.get(id).name || past.title)); } catch (e) { resumed.delete(id); throw e; }
       resumed.set(id, name);
       supervisor?.track(name, { id, cwd: dir });
       return { name };
@@ -220,7 +221,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { listPast, listIds } = await import('./history.js');
   const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
   const { createSupervisor } = await import('./supervisor.js');
-  const { readClaudeSessions } = await import('./claude-sessions.js');
+  const { readClaudeSessions, readClaudeBridges } = await import('./claude-sessions.js');
+  const sessionsDir = process.env.CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions');
   const { createAutoTrust } = await import('./trust.js');
   const token = process.env.PANEL_TOKEN;
   if (!token) { console.error('PANEL_TOKEN 환경변수가 필요합니다'); process.exit(1); }
@@ -232,9 +234,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   cgroup.setup();
   const tmux = createTmux(undefined, (name) => cgroup.wrap(name));
   const newName_ = () => 'cc-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+  const meta = createMeta(process.env.PANEL_META || join(homedir(), '.panel-meta.json'));
   const supervisor = createSupervisor({
+    titleOf: async (id) => meta.get(id).name || (await listPast(projects, 1000)).find((p) => p.id === id)?.title || '',
     tmux, listPast: (_d, limit = 30) => listPast(projects, limit), claudeResume: CLAUDE_RESUME, newName: newName_,
-    idsByTmux: () => readClaudeSessions(process.env.CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions')),
+    idsByTmux: () => readClaudeSessions(sessionsDir),
     statePath: process.env.PANEL_STATE || join(homedir(), '.panel-state.json'), enabled: process.env.PANEL_AUTORESUME !== '0',
   });
   const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();
@@ -245,13 +249,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.env.PANEL_AUTOCONTINUE !== '0') {
     const { createLimitResumer } = await import('./limits.js');
     const resumer = createLimitResumer({ tmux, projectsDir: projects,
-      idsByTmux: () => readClaudeSessions(process.env.CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions')) });
+      idsByTmux: () => readClaudeSessions(sessionsDir) });
     setInterval(() => resumer.tick().catch((e) => console.error('limits', e.message)), 30_000).unref();
   }
 
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
-    supervisor, meta: createMeta(process.env.PANEL_META || join(homedir(), '.panel-meta.json')), listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
+    supervisor, bridgeUrls: () => readClaudeBridges(sessionsDir), meta, listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,
   }).listen(port, host, () => {

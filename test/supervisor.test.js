@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSupervisor } from '../src/supervisor.js';
 
-function setup({ running = [], panes = {}, state, idsByTmux, listPast = async () => [] } = {}) {
+function setup({ running = [], panes = {}, state, idsByTmux, listPast = async () => [], titleOf } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sup-'));
   const statePath = join(dir, 'state.json');
   if (state) writeFileSync(statePath, JSON.stringify(state));
@@ -19,8 +19,8 @@ function setup({ running = [], panes = {}, state, idsByTmux, listPast = async ()
     sendKeys: async (name, k) => calls.push(['keys', name, k]),
   };
   const sup = createSupervisor({
-    tmux, statePath, listPast, idsByTmux, newName: () => `cc-new${++n}`,
-    claudeResume: (id, name) => ['claude', '--resume', id, '--remote-control', name],
+    tmux, statePath, listPast, idsByTmux, titleOf, newName: () => `cc-new${++n}`,
+    claudeResume: (id, name, title) => ['claude', '--resume', id, '--remote-control', name, title],
     sleep: async () => {}, log: () => {}, staggerMs: 0,
   });
   return { sup, calls, running, panes };
@@ -114,4 +114,10 @@ test('tick: 세션 파일에 없는 세션만 폴더 짐작 — 같은 폴더의
   const { sup } = setup({ running: ['cc-a', 'cc-b'], idsByTmux: () => new Map([['cc-a', 'A1']]), listPast });
   await sup.tick();
   assert.equal(sup.snapshot().sessions['cc-b'].id, '');
+});
+
+test('자동으로 되살릴 때도 제목을 넘긴다', async () => {
+  const { sup, calls } = setup({ state: { sessions: { 'cc-a': { id: 'S1', cwd: '/w', busy: false, tries: [] } } }, titleOf: async (id) => `제목-${id}` });
+  await sup.recoverAll();
+  assert.equal(calls[0][3][5], '제목-S1');
 });

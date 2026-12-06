@@ -215,6 +215,34 @@ test('GET /api/sessions: 실행 중엔 세션 제목, 이전 세션에선 실행
   } finally { s2.close(); }
 });
 
+test('GET /api/sessions: 실행 중 세션의 링크는 claude가 지금 쓰는 주소(bridge)가 대화 기록 것보다 우선', async () => {
+  const t = { list: async () => [{ name: 'cc-r1', cwd: HOME, created: 1 }, { name: 'cc-r2', cwd: HOME, created: 2 }], capture: async () => '', start: async () => {}, kill: async () => {}, sendKeys: async () => {} };
+  const s2 = createServer({ token: 't0k', tmux: t, home: HOME,
+    listPast: async () => [{ id: 'S1', cwd: HOME, title: 'a', mtime: 3, claudeUrl: 'https://claude.ai/code/session_OLD' }, { id: 'S2', cwd: HOME, title: 'b', mtime: 2, claudeUrl: 'https://claude.ai/code/session_B' }],
+    claudeNew: () => [], claudeResume: () => [], sessionIdOf: (n) => ({ 'cc-r1': 'S1', 'cc-r2': 'S2' })[n] || '',
+    bridgeUrls: () => new Map([['cc-r1', 'https://claude.ai/code/session_NEW']]) });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  try {
+    const j = await (await fetch(`http://127.0.0.1:${s2.address().port}/api/sessions`, { headers: H })).json();
+    assert.equal(j.running[0].claudeUrl, 'https://claude.ai/code/session_NEW');
+    assert.equal(j.running[1].claudeUrl, 'https://claude.ai/code/session_B');
+  } finally { s2.close(); }
+});
+
+test('POST /api/sessions/resume: 이어하기 때 제목(내가 바꾼 이름 우선)을 claudeResume에 넘긴다', async () => {
+  let got;
+  const t = { list: async () => [], capture: async () => '', start: async (n, d, argv) => { got = argv; }, kill: async () => {}, sendKeys: async () => {} };
+  const s2 = createServer({ token: 't0k', tmux: t, home: HOME,
+    listPast: async () => [{ id: 'aaaaaaaa-0000-4000-8000-000000000001', cwd: HOME, title: 'AI 제목', mtime: 1 }],
+    claudeNew: () => [], claudeResume: (id, n, title) => ['c', id, title] });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${s2.address().port}/api/sessions/resume`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ id: 'aaaaaaaa-0000-4000-8000-000000000001' }) });
+    assert.equal(res.status, 200);
+    assert.deepEqual(got.slice(2), ['AI 제목']);
+  } finally { s2.close(); }
+});
+
 test('세션 설정: 이름·고정·숨기기, 숨김은 기본 목록에서 빠지고 hidden=1이면 보임', async () => {
   assert.equal((await post('/api/sessions/meta', { id: 'abc', name: '  내   이름 ', pinned: true })).status, 200);
   assert.equal((await post('/api/sessions/meta', { id: 'h1', hidden: true })).status, 200);

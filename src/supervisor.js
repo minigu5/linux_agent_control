@@ -9,7 +9,7 @@ const DEFAULT_PROMPT = '서버 재시작이나 오류로 작업이 중간에 끊
 const MAX_TRIES = 3, TRY_WINDOW = 10 * 60_000;
 
 export function createSupervisor({
-  tmux, listPast, claudeResume, newName, statePath, home, idsByTmux = () => new Map(),
+  tmux, listPast, claudeResume, newName, statePath, home, idsByTmux = () => new Map(), titleOf = async () => '',
   now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = console.log, prompt = DEFAULT_PROMPT, enabled = true, readyWaitMs = 90_000, staggerMs = 3000,
 }) {
@@ -67,7 +67,8 @@ export function createSupervisor({
     state.sessions[name] = { id: entry.id, cwd: entry.cwd, busy: false, tries: [...tries, now()] };
     save();
     try {
-      await tmux.start(name, entry.cwd, claudeResume(entry.id, name));
+      const title = await Promise.resolve(titleOf(entry.id)).catch(() => '');
+      await tmux.start(name, entry.cwd, claudeResume(entry.id, name, title));
     } catch (e) {
       log(`[supervisor] ${oldName} 다시 띄우기 실패: ${e.message}`);
       return;
