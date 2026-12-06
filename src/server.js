@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolveCwd, listDirs, tilde } from './paths.js';
 import { createMeta } from './meta.js';
@@ -75,6 +75,10 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(new HttpError(400, '잘못된 JSON')); } });
   });
 
+  // 패널은 켜질 때 코드를 읽어 두므로, 그 뒤 src/가 바뀌면 재시작 전까지 새 기능이 돌지 않는다 — 화면에 알린다
+  const bootAt = Date.now(), srcDir = dirname(fileURLToPath(import.meta.url));
+  const stale = () => { try { return readdirSync(srcDir).some((f) => f.endsWith('.js') && statSync(join(srcDir, f)).mtimeMs > bootAt); } catch { return false; } };
+
   const routes = {
     'GET /api/sessions': async (req) => {
       const running = await tmux.list();
@@ -96,7 +100,7 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       past.sort((a, b) => Number(b.pinned) - Number(a.pinned));   // 고정은 항상 앞(안정 정렬이라 그 안에선 최신순 유지)
       past.splice(300);
       for (const x of [...running, ...past]) x.cwd = tilde(x.cwd, home);
-      return { running, past, hiddenCount: meta.hiddenCount() };
+      return { running, past, hiddenCount: meta.hiddenCount(), stale: stale() };
     },
     'GET /api/dirs': async (req) => listDirs(new URL(req.url, 'http://x').searchParams.get('path') || '~/', home),
     'POST /api/sessions': async (req) => {

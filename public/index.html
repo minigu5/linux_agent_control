@@ -141,8 +141,8 @@ $('q').oninput = () => { q = $('q').value; renderPast(); };
 $('hidtoggle').onclick = () => { showHidden = !showHidden; store.set('showHidden', showHidden ? '1' : ''); load(); };
 async function load() {
   try {
-    const { running, past, hiddenCount: hc } = await api('/api/sessions' + (showHidden ? '?hidden=1' : ''));
-    $('err').textContent = '';
+    const { running, past, hiddenCount: hc, stale } = await api('/api/sessions' + (showHidden ? '?hidden=1' : ''));
+    $('err').textContent = stale ? '⚠ 패널 코드가 바뀌었어요 — 재시작해야 적용돼요' : '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
         (s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : ccLink(s.claudeUrl)))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
