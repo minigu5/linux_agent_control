@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseReset, lastLimit, createLimitResumer } from '../src/limits.js';
+import { parseReset, lastLimit, lastContextTokens, createLimitResumer } from '../src/limits.js';
 
 const T = (s) => Date.parse(s);
 
@@ -68,4 +68,36 @@ test('resumer: 보낸 뒤 또 한도면 20분 안엔 다시 안 보낸다', asyn
   appendFileSync(f, line({ type: 'user', uuid: 'u', message: { content: 'go' } }) + limitMsg('a2', '2026-12-02T05:00:05Z', 'resets 3:20am (UTC)'));
   clock.t = T('2026-12-02T05:10:00Z');
   await r.tick(); assert.equal(calls.length, 2);
+});
+
+const usageMsg = (n) => line({ type: 'assistant', uuid: 'x' + n, message: { content: [], usage: { input_tokens: 2, cache_read_input_tokens: n, cache_creation_input_tokens: 10 } } });
+
+test('lastContextTokens: 마지막 응답의 입력 토큰 합, 한도 오류 메시지는 건너뜀', () => {
+  const f = join(mkdtempSync(join(tmpdir(), 'lim-')), 's.jsonl');
+  writeFileSync(f, usageMsg(100) + usageMsg(200_000) + limitMsg('a1', '2026-12-02T03:11:25Z', 'resets 3:20am (UTC)'));
+  assert.equal(lastContextTokens(f), 200_012);
+  assert.equal(lastContextTokens(join(tmpdir(), 'nope.jsonl')), 0);
+});
+
+test('resumer: 컨텍스트 150k 이상이면 /compact 먼저, 끝난 뒤 이어하라는 말', async () => {
+  const clock = { t: T('2026-12-02T05:00:00Z') };
+  const f = join(mkdtempSync(join(tmpdir(), 'lim-')), 's.jsonl');
+  writeFileSync(f, usageMsg(160_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
+  const calls = []; let pane = '❯ ';
+  const tmux = { list: async () => [{ name: 'cc-a' }], capture: async () => pane,
+    sendText: async (n, t) => calls.push(t), sendKeys: async () => {} };
+  const r = createLimitResumer({ tmux, idsByTmux: () => new Map([['cc-a', 'S']]), findFile: () => f, now: () => clock.t, log: () => {}, sleep: async () => {} });
+  await r.tick(); assert.deepEqual(calls, ['/compact']);
+  clock.t += 30_000; pane = '✻ Compacting conversation… (esc to interrupt)';
+  await r.tick(); assert.equal(calls.length, 1);
+  clock.t += 30_000; pane = '❯ ';
+  await r.tick(); assert.equal(calls.length, 2); assert.match(calls[1], /한도가 풀렸어/);
+  await r.tick(); assert.equal(calls.length, 2);
+});
+
+test('resumer: 150k 미만이면 /compact 없이 바로 이어하기', async () => {
+  const clock = { t: T('2026-12-02T05:00:00Z') };
+  const { r, calls, f } = rig({ clock });
+  writeFileSync(f, usageMsg(100_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
+  await r.tick(); assert.equal(calls.length, 2); assert.match(calls[0][2], /한도가 풀렸어/);
 });

@@ -7,6 +7,8 @@ import { join } from 'node:path';
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const DEFAULT_PROMPT = '사용량 한도가 풀렸어. 한도 때문에 멈췄던 작업이 어디까지 됐는지 확인하고 이어서 계속해 줘.';
 const MARGIN = 2 * 60_000, MIN_GAP = 20 * 60_000, FALLBACK = 60 * 60_000;
+// 한도가 풀린 뒤 이어가기 전에 컨텍스트가 이만큼 이상이면 /compact부터 한다(캐시가 만료돼 통째로 다시 읽히는 비용을 줄이려고).
+const COMPACT_AT = 150_000, COMPACT_MIN_WAIT = 15_000, COMPACT_GIVE_UP = 20 * 60_000;
 
 // tz 기준 벽시계 시각(y,mo,d,h,mi)을 UTC ms로
 function zoned(y, mo, d, h, mi, tz) {
@@ -70,13 +72,33 @@ export function lastLimit(file, tailBytes = 256 * 1024) {
   return null;
 }
 
+// 기록 끝에서 마지막 assistant 응답의 usage로 컨텍스트 크기(입력 토큰 합)를 구한다. 모르면 0.
+export function lastContextTokens(file, tailBytes = 1024 * 1024) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size, start = Math.max(0, size - tailBytes);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
+      let d; try { d = JSON.parse(lines[i]); } catch { continue; }
+      const u = d.type === 'assistant' && !d.isApiErrorMessage ? d.message?.usage : null;
+      if (u) return (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+    }
+  } catch { /* 파일 없음 */ } finally { if (fd !== undefined) closeSync(fd); }
+  return 0;
+}
+
 export function createLimitResumer({
-  tmux, idsByTmux, projectsDir, now = () => Date.now(), log = console.log, prompt = DEFAULT_PROMPT,
+  tmux, idsByTmux, projectsDir, compactAt = COMPACT_AT, now = () => Date.now(), log = console.log, prompt = DEFAULT_PROMPT,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), findFile,
 }) {
   const sent = new Set();          // 이미 이어하라고 보낸 한도 메시지 uuid
   const lastSent = new Map();      // 세션 이름 → 마지막으로 보낸 시각
   const waiting = new Map();       // 세션 이름 → 로그 한 번만
+  const compacting = new Map();    // 세션 이름 → /compact를 보낸 시각(끝나면 이어하라는 말을 보낸다)
+  const send = async (name, text) => { await tmux.sendText(name, text); await sleep(300); await tmux.sendKeys(name, ['Enter']); };
   const find = findFile || ((id) => {
     try {
       for (const d of readdirSync(projectsDir)) { const f = join(projectsDir, d, `${id}.jsonl`); if (existsSync(f)) return f; }
@@ -87,7 +109,19 @@ export function createLimitResumer({
   const tick = async () => {
     const running = await tmux.list().catch(() => []);
     const ids = idsByTmux();
+    for (const name of compacting.keys()) if (!running.some((s) => s.name === name)) compacting.delete(name);
     for (const s of running) {
+      if (compacting.has(s.name)) {   // /compact 중 — 끝나 입력창이 비면 이어하라는 말을 보낸다
+        const since = compacting.get(s.name);
+        if (now() - since > COMPACT_GIVE_UP) { compacting.delete(s.name); log(`[limits] ${s.name}: /compact가 ${COMPACT_GIVE_UP / 60_000}분 넘게 안 끝나 포기`); continue; }
+        if (now() - since < COMPACT_MIN_WAIT) continue;
+        const pane = await tmux.capture(s.name).catch(() => '');
+        if (/esc to interrupt/.test(pane) || !/❯/.test(pane)) continue;
+        compacting.delete(s.name); lastSent.set(s.name, now());
+        await send(s.name, prompt);
+        log(`[limits] ${s.name}: /compact 끝나 이어하라는 말을 보냄`);
+        continue;
+      }
       const id = ids.get(s.name); if (!id) continue;
       const file = find(id); if (!file) continue;
       const lim = lastLimit(file);
@@ -102,9 +136,14 @@ export function createLimitResumer({
       const pane = await tmux.capture(s.name).catch(() => '');
       if (/esc to interrupt/.test(pane) || !/❯/.test(pane)) continue;   // 일하는 중이거나 입력창이 아님
       sent.add(lim.uuid); lastSent.set(s.name, now());
-      await tmux.sendText(s.name, prompt);
-      await sleep(300);
-      await tmux.sendKeys(s.name, ['Enter']);
+      const ctx = lastContextTokens(file);
+      if (ctx >= compactAt) {
+        compacting.set(s.name, now());
+        await send(s.name, '/compact');
+        log(`[limits] ${s.name}: 컨텍스트 ${Math.round(ctx / 1000)}k — 먼저 /compact`);
+        continue;
+      }
+      await send(s.name, prompt);
       log(`[limits] ${s.name}: 한도가 풀려 이어하라는 말을 보냄`);
     }
   };
