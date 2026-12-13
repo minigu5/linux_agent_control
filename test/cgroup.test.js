@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createCgroup, parseMax } from '../src/cgroup.js';
+import { createCgroup, parseMax, parseCount } from '../src/cgroup.js';
 
 const fake = (rel = '/system.slice/claude-panel.service') => {
   const root = mkdtempSync(join(tmpdir(), 'cg-'));
@@ -21,16 +21,24 @@ test('parseMax', () => {
   assert.equal(parseMax('lots'), null);
 });
 
+test('parseCount', () => {
+  assert.equal(parseCount('400'), '400');
+  assert.equal(parseCount('max'), 'max');
+  assert.equal(parseCount('0'), null);
+  assert.equal(parseCount('x'), null);
+});
+
 test('setup: 자기를 panel 잎으로 옮긴 뒤 memory를 켜고, wrap은 상한 쓴 디렉터리와 래퍼를 준다', async () => {
   const { root, self, base } = fake();
   const cg = createCgroup({ fsRoot: root, selfCgroup: self, pid: 42, max: '1G', log: () => {} });
   assert.equal(cg.setup(), true);
   assert.equal(readFileSync(join(base, 'panel', 'cgroup.procs'), 'utf8'), '42');
-  assert.equal(readFileSync(join(base, 'cgroup.subtree_control'), 'utf8'), '+memory');
+  assert.equal(readFileSync(join(base, 'cgroup.subtree_control'), 'utf8'), '+memory +pids');
   const pre = await cg.wrap('cc-a');
   assert.match(pre[0], /scripts\/cg-exec\.sh$/);
   assert.equal(pre[1], join(base, 'sess-cc-a'));
   assert.equal(readFileSync(join(pre[1], 'memory.max'), 'utf8'), String(1024 ** 3));
+  assert.equal(readFileSync(join(pre[1], 'pids.max'), 'utf8'), '400');
 });
 
 test('setup: 이미 panel 잎 안에 있으면(재실행) 위 단계를 기준으로', () => {
@@ -53,9 +61,9 @@ test('setup: 쓸 수 없으면(Delegate 없음) 꺼지고 wrap은 빈 배열', a
   chmodSync(base, 0o700);
 });
 
-test('PANEL_SESSION_MEM_MAX=0이면 끔', async () => {
+test('MEM_MAX·PIDS_MAX 둘 다 0이면 끔', async () => {
   const { root, self } = fake();
-  const cg = createCgroup({ fsRoot: root, selfCgroup: self, max: '0', log: () => {} });
+  const cg = createCgroup({ fsRoot: root, selfCgroup: self, max: '0', pidsMax: '0', log: () => {} });
   assert.equal(cg.setup(), false);
   assert.deepEqual(await cg.wrap('cc-a'), []);
 });

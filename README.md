@@ -25,7 +25,7 @@
 - 이전 세션 = `~/.claude/projects/*/*.jsonl`. [이어하기]는 그 세션의 폴더에서 `claude --resume <id>`.
 - 닫기 = `tmux kill-session`.
 - 새 폴더 신뢰 확인창은 자동으로 [신뢰함]을 보낸다(2초마다 확인). 끄려면 `PANEL_AUTOTRUST=0` — 그러면 화면의 [신뢰하고 시작] 버튼으로 직접 누른다.
-- 세션마다 cgroup 메모리 상한(기본 8G, `PANEL_SESSION_MEM_MAX`, `0`이면 끔). 넘으면 그 세션 안의 가장 큰 프로그램만 죽고 다른 세션·패널은 산다. 유닛에 `Delegate=memory pids`·`OOMPolicy=continue`가 필요하다 — `deploy/systemd/`를 `scripts/install-systemd.sh`로 설치(패널은 재시작하지 않음, Delegate는 다음 재시작부터).
+- 세션마다 cgroup 메모리 상한(기본 8G, `PANEL_SESSION_MEM_MAX`, `0`이면 끔). 넘으면 그 세션 안의 가장 큰 프로그램만 죽고 다른 세션·패널은 산다. 유닛에 `Delegate=memory pids`·`OOMPolicy=continue`가 필요하다 — `deploy/systemd/`를 `scripts/install-systemd.sh`로 설치(패널은 재시작하지 않음, Delegate는 다음 재시작부터). 세션마다 프로세스(스레드) 수 상한도 건다(기본 400, `PANEL_SESSION_PIDS_MAX`, `0`이면 끔) — chromium 고아가 쌓여 유닛 TasksMax(1500)를 채우던 사고(2026-12-13) 방지.
 - 5시간·주간 사용량 한도로 멈춘 세션은 한도가 풀린 2분 뒤 이어하라는 말을 자동으로 보낸다(대화 기록의 마지막이 한도 오류인 세션만, 30초마다 확인). 한도가 풀릴 때 컨텍스트가 150k 토큰 이상이면(캐시가 만료돼 통째로 다시 읽히는 비용을 줄이려고) 먼저 `/compact`를 보내고, 끝나 입력창이 비면 이어하라는 말을 보낸다(20분 넘게 안 끝나면 포기). 끄려면 `PANEL_AUTOCONTINUE=0`.
 - 이전 세션마다 ⋯ 메뉴: 고정(맨 위)·이름 바꾸기·숨기기. 제목·폴더 검색, 시간순/폴더별 보기. 이 설정은 `~/.panel-meta.json`(`PANEL_META`)에 따로 저장한다.
 - Claude Code는 `cleanupPeriodDays`(기본 30일, 공식 문서로 재확인 필요)보다 오래된 대화 기록을 지운다. 패널은 목록을 조회할 때마다 기록이 사라진 세션의 고정·이름·숨김 설정도 같이 지운다.

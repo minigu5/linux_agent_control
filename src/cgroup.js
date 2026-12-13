@@ -17,8 +17,16 @@ export function parseMax(v) {
   return String(Number(m[1]) * { '': 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3 }[m[2].toUpperCase()]);
 }
 
-export function createCgroup({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/self/cgroup', pid = process.pid, max = '8G', log = console.log } = {}) {
+// 프로세스(스레드) 수 상한: 숫자 또는 "max", 0·이상한 값은 null(끔)
+export function parseCount(v) {
+  const s = String(v ?? '').trim();
+  if (s === 'max') return 'max';
+  return /^[1-9]\d*$/.test(s) ? s : null;
+}
+
+export function createCgroup({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/self/cgroup', pid = process.pid, max = '8G', pidsMax = '400', log = console.log } = {}) {
   const limit = parseMax(max);
+  const pidsLimit = parseCount(pidsMax);
   let base = null;
 
   const sweep = () => {
@@ -32,7 +40,7 @@ export function createCgroup({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/se
     get enabled() { return base !== null; },
     // 시작할 때 한 번: 자기를 panel 잎으로 옮긴 뒤(내부 프로세스 금지 규칙) 하위에 memory를 켠다.
     setup() {
-      if (!limit) { log('[cgroup] 세션 메모리 상한 꺼짐(PANEL_SESSION_MEM_MAX=0)'); return false; }
+      if (!limit && !pidsLimit) { log('[cgroup] 세션 상한 꺼짐(PANEL_SESSION_MEM_MAX=0, PANEL_SESSION_PIDS_MAX=0)'); return false; }
       try {
         const line = readFileSync(selfCgroup, 'utf8').split('\n').find((l) => l.startsWith('0::'));
         let rel = line.slice(3).trim();
@@ -40,10 +48,10 @@ export function createCgroup({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/se
         const b = join(fsRoot, rel);
         mkdirSync(join(b, 'panel'), { recursive: true });
         writeFileSync(join(b, 'panel', 'cgroup.procs'), String(pid));
-        writeFileSync(join(b, 'cgroup.subtree_control'), '+memory');
+        writeFileSync(join(b, 'cgroup.subtree_control'), '+memory +pids');
         base = b;
         sweep();
-        log(`[cgroup] 세션마다 메모리 상한 ${max}`);
+        log(`[cgroup] 세션마다 메모리 상한 ${max}, 프로세스 수 상한 ${pidsMax}`);
         return true;
       } catch (e) {
         log(`[cgroup] 세션 메모리 상한을 못 켬(유닛에 Delegate=yes 필요, 다음 재시작부터): ${e.code || e.message}`);
@@ -57,7 +65,9 @@ export function createCgroup({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/se
         try { sweep(); } catch { /* 무시 */ }
         const dir = join(base, `sess-${name}`);
         mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, 'memory.max'), limit);
+        if (limit) writeFileSync(join(dir, 'memory.max'), limit);
+        // pids 컨트롤러가 없어도 세션은 열려야 하니 따로 처리
+        if (pidsLimit) { try { writeFileSync(join(dir, 'pids.max'), pidsLimit); } catch (e) { log(`[cgroup] ${name} pids 상한 못 검: ${e.code || e.message}`); } }
         return [WRAP, dir];
       } catch (e) {
         log(`[cgroup] ${name} 상한 못 검: ${e.code || e.message}`);
