@@ -76,3 +76,22 @@ export function createCgroup({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/se
     },
   };
 }
+
+// 이 유닛 아래(세션 cgroup 포함)에서 프로세스 수 한도에 걸린 횟수 + 메모리 부족으로 죽은 횟수의 합.
+// 늘어났다면 방금 사라진 세션은 사용자가 끈 게 아니라 눌려 죽은 것이다.
+export function readPressure({ fsRoot = '/sys/fs/cgroup', selfCgroup = '/proc/self/cgroup' } = {}) {
+  const line = readFileSync(selfCgroup, 'utf8').split('\n').find((l) => l.startsWith('0::'));
+  let rel = line.slice(3).trim();
+  if (rel.endsWith('/panel')) rel = rel.slice(0, -'/panel'.length);
+  const base = join(fsRoot, rel);
+  const num = (file, key) => {
+    try { return Number((readFileSync(join(base, file), 'utf8').match(new RegExp(`^${key} (\\d+)`, 'm')) || [])[1] || 0); } catch { return 0; }
+  };
+  let sum = num('pids.events', 'max') + num('memory.events', 'oom_kill');
+  let dirs = []; try { dirs = readdirSync(base).filter((d) => d.startsWith('sess-')); } catch { /* 없음 */ }
+  for (const d of dirs) {
+    const f = (file, key) => { try { return Number((readFileSync(join(base, d, file), 'utf8').match(new RegExp(`^${key} (\\d+)`, 'm')) || [])[1] || 0); } catch { return 0; } };
+    sum += f('pids.events', 'max') + f('memory.events', 'oom_kill');
+  }
+  return sum;
+}

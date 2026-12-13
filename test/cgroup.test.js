@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createCgroup, parseMax, parseCount } from '../src/cgroup.js';
+import { createCgroup, parseMax, parseCount, readPressure } from '../src/cgroup.js';
 
 const fake = (rel = '/system.slice/claude-panel.service') => {
   const root = mkdtempSync(join(tmpdir(), 'cg-'));
@@ -74,4 +74,13 @@ test('빈 sess- 디렉터리는 치운다', async () => {
   const cg = createCgroup({ fsRoot: root, selfCgroup: self, log: () => {} });
   cg.setup();
   assert.ok(!existsSync(join(base, 'sess-cc-old')));
+});
+
+test('readPressure: 유닛과 세션 cgroup의 pids max·oom_kill 합', () => {
+  const { root, self, base } = fake();
+  writeFileSync(join(base, 'pids.events'), 'max 409\n');
+  writeFileSync(join(base, 'memory.events'), 'low 0\nhigh 0\nmax 7\noom 0\noom_kill 2\n');
+  mkdirSync(join(base, 'sess-cc-a'));
+  writeFileSync(join(base, 'sess-cc-a', 'pids.events'), 'max 5\n');
+  assert.equal(readPressure({ fsRoot: root, selfCgroup: self }), 409 + 2 + 5);
 });

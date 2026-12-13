@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSupervisor } from '../src/supervisor.js';
 
-function setup({ running = [], panes = {}, state, idsByTmux, listPast = async () => [], titleOf } = {}) {
+function setup({ running = [], panes = {}, state, idsByTmux, listPast = async () => [], titleOf, pressure, now } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sup-'));
   const statePath = join(dir, 'state.json');
   if (state) writeFileSync(statePath, JSON.stringify(state));
@@ -19,7 +19,7 @@ function setup({ running = [], panes = {}, state, idsByTmux, listPast = async ()
     sendKeys: async (name, k) => calls.push(['keys', name, k]),
   };
   const sup = createSupervisor({
-    tmux, statePath, listPast, idsByTmux, titleOf, newName: () => `cc-new${++n}`,
+    tmux, statePath, listPast, idsByTmux, titleOf, pressure, ...(now ? { now } : {}), newName: () => `cc-new${++n}`,
     claudeResume: (id, name, title) => ['claude', '--resume', id, '--remote-control', name, title],
     sleep: async () => {}, log: () => {}, staggerMs: 0,
   });
@@ -120,4 +120,40 @@ test('자동으로 되살릴 때도 제목을 넘긴다', async () => {
   const { sup, calls } = setup({ state: { sessions: { 'cc-a': { id: 'S1', cwd: '/w', busy: false, tries: [] } } }, titleOf: async (id) => `제목-${id}` });
   await sup.recoverAll();
   assert.equal(calls[0][3][5], '제목-S1');
+});
+
+test('tick: 한도에 걸린 직후 쉬는 세션이 사라지면 되살린다', async () => {
+  let p = 0;
+  const { sup, calls, running } = setup({ running: ['cc-a'], pressure: () => p });
+  sup.track('cc-a', { id: 'S1', cwd: '/w' });
+  await sup.tick();
+  p = 3; running.splice(0, 1);   // 한도 카운터가 늘고 세션이 사라짐
+  await sup.tick();
+  assert.deepEqual(calls.map((c) => c[0]), ['start']);   // 쉬던 세션이라 이어하라는 말은 없음
+  assert.deepEqual(calls[0][3].slice(0, 3), ['claude', '--resume', 'S1']);
+});
+
+test('tick: 한도 카운터가 그대로면 쉬는 중에 사라진 세션은 되살리지 않는다', async () => {
+  const { sup, calls, running } = setup({ running: ['cc-a'], pressure: () => 5 });
+  sup.track('cc-a', { id: 'S1', cwd: '/w' });
+  await sup.tick();
+  running.splice(0, 1);
+  await sup.tick();
+  assert.equal(calls.length, 0);
+  assert.equal(sup.snapshot().sessions['cc-a'], undefined);
+});
+
+test('tick: 다시 띄우기가 실패하면 20초 쉬고 다시 시도한다(한도가 안 풀렸을 때)', async () => {
+  let p = 0, t = 1_000_000;
+  const { sup, calls, running } = setup({ running: ['cc-a'], pressure: () => p, now: () => t });
+  sup.track('cc-a', { id: 'S1', cwd: '/w' });
+  await sup.tick();
+  p = 1; running.splice(0, 1);
+  await sup.tick();
+  assert.equal(calls.filter((c) => c[0] === 'start').length, 1);
+  running.splice(0, running.length);   // 새로 띄운 세션도 바로 죽음
+  t += 5_000; await sup.tick();         // 20초 안 → 쉰다
+  assert.equal(calls.filter((c) => c[0] === 'start').length, 1);
+  t += 20_000; await sup.tick();        // 20초 지남 → 다시
+  assert.equal(calls.filter((c) => c[0] === 'start').length, 2);
 });

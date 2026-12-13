@@ -229,7 +229,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const projects = process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
   const host = process.env.PANEL_HOST || '127.0.0.1';
   const port = Number(process.env.PANEL_PORT || 8787);
-  const { createCgroup } = await import('./cgroup.js');
+  const { createCgroup, readPressure } = await import('./cgroup.js');
   const cgroup = createCgroup({ max: process.env.PANEL_SESSION_MEM_MAX ?? '8G', pidsMax: process.env.PANEL_SESSION_PIDS_MAX ?? '400' });
   cgroup.setup();
   const tmux = createTmux(undefined, (name) => cgroup.wrap(name));
@@ -238,7 +238,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const supervisor = createSupervisor({
     titleOf: async (id) => meta.get(id).name || (await listPast(projects, 1000)).find((p) => p.id === id)?.title || '',
     tmux, listPast: (_d, limit = 30) => listPast(projects, limit), claudeResume: CLAUDE_RESUME, newName: newName_,
-    idsByTmux: () => readClaudeSessions(sessionsDir),
+    idsByTmux: () => readClaudeSessions(sessionsDir), pressure: () => readPressure(),
     statePath: process.env.PANEL_STATE || join(homedir(), '.panel-state.json'), enabled: process.env.PANEL_AUTORESUME !== '0',
   });
   const tickLoop = () => setInterval(() => supervisor.tick().catch((e) => console.error('supervisor', e.message)), 5000).unref();

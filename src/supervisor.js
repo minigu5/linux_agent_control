@@ -7,15 +7,19 @@ export const BUSY_RE = /esc to interrupt/;
 const READY_RE = /❯/;
 const DEFAULT_PROMPT = '서버 재시작이나 오류로 작업이 중간에 끊겼어. 직전 작업이 어디까지 됐는지 먼저 확인하고, 끝나지 않은 부분을 이어서 계속해 줘.';
 const MAX_TRIES = 3, TRY_WINDOW = 10 * 60_000;
+// 프로세스 수·메모리 한도에 걸린 직후 2분 안에 사라진 세션은, 쉬는 중이었어도 사용자가 끝낸 게 아니라 눌려 죽은 것이다
+// (2026-12-13: pids 한도 사고로 쉬던 세션 둘이 말없이 목록에서 빠짐)
+const PRESSURE_WINDOW = 2 * 60_000, RETRY_GAP = 20_000;
 
 export function createSupervisor({
-  tmux, listPast, claudeResume, newName, statePath, home, idsByTmux = () => new Map(), titleOf = async () => '',
+  tmux, listPast, claudeResume, newName, statePath, home, idsByTmux = () => new Map(), pressure = () => 0, titleOf = async () => '',
   now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = console.log, prompt = DEFAULT_PROMPT, enabled = true, readyWaitMs = 90_000, staggerMs = 3000,
 }) {
   let state = { sessions: {} };
   let stopping = false;
   let tickCount = 0;
+  let lastPressure = null, pressureAt = 0;
 
   const load = () => {
     try { const s = JSON.parse(readFileSync(statePath, 'utf8')); if (s && typeof s.sessions === 'object') state = s; } catch { /* 없으면 빈 상태 */ }
@@ -60,6 +64,7 @@ export function createSupervisor({
 
   const recover = async (oldName, entry) => {
     const tries = (entry.tries || []).filter((t) => now() - t < TRY_WINDOW);
+    if (tries.length && now() - tries[tries.length - 1] < RETRY_GAP) return;   // 한도가 아직 안 풀렸을 수 있어 잠깐 쉰다(기록은 남김)
     if (!entry.id) { log(`[supervisor] ${oldName}: 세션 id를 몰라 건너뜀`); delete state.sessions[oldName]; return; }
     if (tries.length >= MAX_TRIES) { log(`[supervisor] ${oldName}: 10분 안에 ${MAX_TRIES}번 실패해 포기`); delete state.sessions[oldName]; return; }
     const name = newName();
@@ -71,6 +76,8 @@ export function createSupervisor({
       await tmux.start(name, entry.cwd, claudeResume(entry.id, name, title));
     } catch (e) {
       log(`[supervisor] ${oldName} 다시 띄우기 실패: ${e.message}`);
+      state.sessions[name].busy = true;   // 다음 점검에서 다시 시도(10분 3번까지)
+      save();
       return;
     }
     log(`[supervisor] ${oldName} → ${name} 이어서 실행${entry.busy ? ' (작업 중이었음)' : ''}`);
@@ -105,6 +112,9 @@ export function createSupervisor({
     try { running = await tmux.list(); } catch { return; }
     if (stopping) return;
     const alive = new Set(running.map((s) => s.name));
+    let p = lastPressure; try { p = pressure(); } catch { /* 못 읽으면 변화 없음 */ }
+    if (lastPressure !== null && p > lastPressure) { pressureAt = now(); log('[supervisor] 프로세스·메모리 한도에 걸림 — 사라진 세션을 되살림 대상으로 본다'); }
+    lastPressure = p;
     for (const s of running) {
       if (!state.sessions[s.name]) state.sessions[s.name] = { id: '', cwd: s.cwd, busy: false, tries: [] };
       const pane = await tmux.capture(s.name).catch(() => null);
@@ -118,7 +128,7 @@ export function createSupervisor({
     tickCount++;
     for (const [name, entry] of Object.entries({ ...state.sessions })) {
       if (alive.has(name) || stopping) continue;
-      if (entry.busy) await recover(name, entry);          // 작업 중에 사라짐 → 끊긴 것
+      if (entry.busy || now() - pressureAt < PRESSURE_WINDOW) await recover(name, entry);   // 작업 중이거나 한도에 눌려 사라짐 → 끊긴 것
       else delete state.sessions[name];                      // 쉬는 중에 사라짐 → 사용자가 끝낸 것
     }
     save();
