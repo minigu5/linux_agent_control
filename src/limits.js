@@ -83,6 +83,7 @@ export function lastContextTokens(file, tailBytes = 1024 * 1024) {
     const lines = buf.toString('utf8').split('\n');
     for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
       let d; try { d = JSON.parse(lines[i]); } catch { continue; }
+      if (d.type === 'system' && d.subtype === 'compact_boundary') return d.compactMetadata?.postTokens || 0;   // 압축 뒤 첫 응답 전: 압축 전 usage를 쓰지 않는다
       const u = d.type === 'assistant' && !d.isApiErrorMessage ? d.message?.usage : null;
       if (u) return (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
     }

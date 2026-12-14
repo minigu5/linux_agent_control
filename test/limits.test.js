@@ -101,3 +101,16 @@ test('resumer: 150k 미만이면 /compact 없이 바로 이어하기', async () 
   writeFileSync(f, usageMsg(100_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
   await r.tick(); assert.equal(calls.length, 2); assert.match(calls[0][2], /한도가 풀렸어/);
 });
+
+test('lastContextTokens: 압축 경계 뒤에는 압축 전 usage를 무시한다', async () => {
+  const { writeFileSync, mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const { lastContextTokens } = await import('../src/limits.js');
+  const f = join(mkdtempSync(join(tmpdir(), 'lc-')), 's.jsonl');
+  writeFileSync(f, [
+    { type: 'assistant', message: { usage: { input_tokens: 1, cache_read_input_tokens: 200000 } } },
+    { type: 'system', subtype: 'compact_boundary', compactMetadata: { postTokens: 13000 } },
+  ].map((o) => JSON.stringify(o)).join('\n') + '\n');
+  const assert = (await import('node:assert')).default;
+  assert.equal(lastContextTokens(f), 13000);
+});
