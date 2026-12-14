@@ -7,6 +7,18 @@ import { statSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { lastContextTokens, lastLimit } from './limits.js';
 
+const RULE = /^─{10,}.*─$/;
+// 빈손으로 입력을 기다리는 화면인가. 대화 본문에 속지 않도록 마지막 입력창(구분선 두 줄 사이)과 그 아래 줄만 본다.
+// ❯는 질문·권한 창의 선택 커서로도 쓰여, 거기에 Enter를 보내면 선택지를 대신 고른다.
+// 하단의 '↓ to manage'는 백그라운드 작업(shell·monitor·agent)이 도는 중이라는 표시.
+export function readyForInput(pane) {
+  const lines = pane.trimEnd().split('\n').map((l) => l.trimEnd());
+  const rules = lines.flatMap((l, i) => (RULE.test(l) ? [i] : []));
+  const [top, bottom] = rules.slice(-2);
+  if (bottom === undefined || !lines[top + 1].startsWith('❯')) return false;
+  return !/esc to interrupt|↓ to manage|esc to cancel/i.test(lines.slice(bottom + 1).join('\n'));
+}
+
 const IDLE_MIN = 50 * 60_000, IDLE_MAX = 57 * 60_000, MIN_CTX = 100_000;
 
 export function createIdleCompactor({
@@ -37,7 +49,7 @@ export function createIdleCompactor({
       const ctx = lastContextTokens(file);
       if (ctx < minCtx) continue;
       const pane = await tmux.capture(s.name).catch(() => '');
-      if (/esc to interrupt/.test(pane) || !/❯/.test(pane)) continue;   // 일하는 중이거나 입력창이 아님
+      if (!readyForInput(pane)) continue;   // 일하는 중, 백그라운드 작업 중, 또는 입력창이 아님
       done.set(s.name, mtime);
       await tmux.sendKeys(s.name, ['C-u']);   // 입력창에 쓰다 만 글이 있으면 지우고 보낸다(이어 붙는 것 방지)
       await tmux.sendText(s.name, '/compact'); await sleep(300); await tmux.sendKeys(s.name, ['Enter']);
