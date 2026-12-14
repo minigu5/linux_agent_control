@@ -252,6 +252,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       idsByTmux: () => readClaudeSessions(sessionsDir) });
     setInterval(() => resumer.tick().catch((e) => console.error('limits', e.message)), 30_000).unref();
   }
+  if (process.env.PANEL_IDLECOMPACT !== '0') {
+    const { createIdleCompactor } = await import('./idle-compact.js');
+    const idleCompactor = createIdleCompactor({ tmux, projectsDir: projects,
+      idsByTmux: () => readClaudeSessions(sessionsDir) });
+    setInterval(() => idleCompactor.tick().catch((e) => console.error('idle-compact', e.message)), 60_000).unref();
+  }
 
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
