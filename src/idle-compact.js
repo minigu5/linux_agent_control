@@ -39,6 +39,7 @@ export function createIdleCompactor({
       const pane = await tmux.capture(s.name).catch(() => '');
       if (/esc to interrupt/.test(pane) || !/❯/.test(pane)) continue;   // 일하는 중이거나 입력창이 아님
       done.set(s.name, mtime);
+      await tmux.sendKeys(s.name, ['C-u']);   // 입력창에 쓰다 만 글이 있으면 지우고 보낸다(이어 붙는 것 방지)
       await tmux.sendText(s.name, '/compact'); await sleep(300); await tmux.sendKeys(s.name, ['Enter']);
       log(`[idle-compact] ${s.name}: ${Math.round(idle / 60_000)}분 쉼, 컨텍스트 ${Math.round(ctx / 1000)}k — 캐시 만료 전 /compact`);
     }

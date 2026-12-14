@@ -24,8 +24,8 @@ function setup({ ctx = 150_000, pane = '❯ \n', mtime = 1_000_000, content } = 
 test('50~57분 쉰 큰 세션이면 /compact를 한 번만 보낸다', async () => {
   const { c, sent, clock, mtime } = setup();
   clock.t = mtime + 49 * MIN; await c.tick(); assert.deepEqual(sent, []);
-  clock.t = mtime + 51 * MIN; await c.tick(); assert.deepEqual(sent, ['/compact', 'Enter']);
-  clock.t = mtime + 52 * MIN; await c.tick(); assert.equal(sent.length, 2);   // 같은 유휴 구간엔 다시 안 보냄
+  clock.t = mtime + 51 * MIN; await c.tick(); assert.deepEqual(sent, ['C-u', '/compact', 'Enter']);
+  clock.t = mtime + 52 * MIN; await c.tick(); assert.equal(sent.length, 3);   // 같은 유휴 구간엔 다시 안 보냄
 });
 
 test('57분을 넘기면 캐시가 곧 만료라 건너뛴다', async () => {
