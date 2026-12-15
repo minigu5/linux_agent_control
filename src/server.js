@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolveCwd, listDirs, tilde } from './paths.js';
 import { createMeta } from './meta.js';
-import { TRUST_RE } from './trust.js';
+import { TRUST_RE, ACCOUNT_RE } from './trust.js';
 import { createAuth } from './auth.js';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
@@ -82,7 +82,10 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
   const routes = {
     'GET /api/sessions': async (req) => {
       const running = await tmux.list();
-      for (const s of running) s.needsTrust = TRUST_RE.test(await tmux.capture(s.name).catch(() => ''));
+      for (const s of running) {
+        const pane = await tmux.capture(s.name).catch(() => '');
+        s.needsTrust = TRUST_RE.test(pane); s.needsAccount = ACCOUNT_RE.test(pane);
+      }
       const all = await listPast(undefined, 1000);
       const ids = await listIds();
       if (ids) meta.prune(ids);   // Claude가 오래된 대화 기록을 지우면 우리 쪽 설정도 같이 지운다
@@ -148,6 +151,17 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
       if (!TRUST_RE.test(await tmux.capture(name).catch(() => ''))) throw new HttpError(400, '신뢰 확인창이 떠 있지 않습니다');
       await tmux.sendKeys(name, ['Down', 'Enter']);
+      return { ok: true };
+    },
+    'POST /api/sessions/account': async (req) => {   // 다른 계정 세션 → 현재 계정으로 복사해 계속(3번째 선택지 → 확인창에서 Continue)
+      const { name } = await readBody(req);
+      if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
+      if (!ACCOUNT_RE.test(await tmux.capture(name).catch(() => ''))) throw new HttpError(400, '계정 선택창이 떠 있지 않습니다');
+      await tmux.sendKeys(name, ['Down', 'Down', 'Enter']);
+      await new Promise((r) => setTimeout(r, 600));
+      await tmux.sendKeys(name, ['Up', 'Enter']);
+      await new Promise((r) => setTimeout(r, 4000));
+      await tmux.sendText(name, '/remote-control'); await tmux.sendKeys(name, ['Enter']);   // 새 계정으로 원격 제어 다시 연결
       return { ok: true };
     },
     'GET /api/auth': async () => auth.state(),

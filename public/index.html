@@ -145,7 +145,7 @@ async function load() {
     $('err').textContent = stale ? '⚠ 패널 코드가 바뀌었어요 — 재시작해야 적용돼요' : '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
-        (s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : ccLink(s.claudeUrl)))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
+        (s.needsAccount ? mkbtn('다른 계정 세션 — 현재 계정으로 복사', 'acct:' + s.name, () => confirm('대화 내역이 현재 계정과 공유됩니다. 계속할까요?') && api('/api/sessions/account', { name: s.name })) : s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : ccLink(s.claudeUrl)))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
     pastData = past; hiddenCount = hc; renderPast();
     await loadAuth().catch(() => {});
   } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }

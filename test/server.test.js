@@ -267,3 +267,10 @@ test('계정: 상태 조회·로그인·코드·취소·로그아웃', async () 
   assert.equal((await post('/api/auth/logout', {})).status, 200);
   assert.deepEqual(authCalls, ['login', 'code:abc#d', 'cancel', 'logout']);
 });
+
+test('account: 계정 선택창이 없으면 400, 키를 보내지 않는다', async () => {
+  const n = keys.length;
+  assert.equal((await post('/api/sessions/account', { name: 'cc-b' })).status, 400);
+  assert.equal((await post('/api/sessions/account', { name: 'x;y' })).status, 400);
+  assert.equal(keys.length, n);
+});
