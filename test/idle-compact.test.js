@@ -37,7 +37,7 @@ test('57분을 넘기면 캐시가 곧 만료라 건너뛴다', async () => {
   clock.t = mtime + 58 * MIN; await c.tick(); assert.deepEqual(sent, []);
 });
 
-test('컨텍스트가 100k 미만이면 건너뛴다', async () => {
+test('컨텍스트가 150k 미만이면 건너뛴다', async () => {
   const { c, sent, clock, mtime } = setup({ ctx: 60_000 });
   clock.t = mtime + 51 * MIN; await c.tick(); assert.deepEqual(sent, []);
 });

@@ -19,7 +19,7 @@ export function readyForInput(pane) {
   return !/esc to interrupt|↓ to manage|esc to cancel/i.test(lines.slice(bottom + 1).join('\n'));
 }
 
-const IDLE_MIN = 50 * 60_000, IDLE_MAX = 57 * 60_000, MIN_CTX = 100_000;
+const IDLE_MIN = 50 * 60_000, IDLE_MAX = 57 * 60_000, MIN_CTX = 150_000;
 
 export function createIdleCompactor({
   tmux, idsByTmux, projectsDir, minCtx = MIN_CTX, idleMin = IDLE_MIN, idleMax = IDLE_MAX,
