@@ -3,9 +3,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-function readAll(dir, pick, alive = (pid) => {
+const isClaude = (pid) => {
   try { return /(^|\/)claude$/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')[0]); } catch { return false; }
-}) {
+};
+
+function readAll(dir, pick, alive = isClaude) {
   const out = new Map();
   let files; try { files = readdirSync(dir); } catch { return out; }
   for (const f of files) {
@@ -17,6 +19,16 @@ function readAll(dir, pick, alive = (pid) => {
     if (!prev || (d.updatedAt || 0) > prev.updatedAt) out.set(name, { v: pick(d), updatedAt: d.updatedAt || 0 });
   }
   return new Map([...out].map(([k, o]) => [k, o.v]));
+}
+
+// 지금 살아 있는 claude 전부(패널 밖에서 띄운 것 포함). status는 claude가 적는 값: idle·busy·waiting 등.
+export function readClaudeProcesses(dir, alive = isClaude) {
+  let files; try { files = readdirSync(dir); } catch { return []; }
+  return files.filter((f) => /^\d+\.json$/.test(f)).flatMap((f) => {
+    let d; try { d = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { return []; }
+    if (!alive(d.pid)) return [];
+    return [{ sessionId: d.sessionId || '', tmux: String(d.tmux || '').split(':')[0], status: d.status || '' }];
+  });
 }
 
 export const readClaudeSessions = (dir, alive) => readAll(dir, (d) => d.sessionId, alive);

@@ -135,6 +135,7 @@ export function createSupervisor({
   };
 
   const stop = () => { stopping = true; };
+  const resume = () => { stopping = false; };
   const snapshot = () => JSON.parse(JSON.stringify(state));
-  return { track, forget, tick, recoverAll, stop, snapshot, load };
+  return { track, forget, tick, recoverAll, stop, resume, snapshot, load };
 }

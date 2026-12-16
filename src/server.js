@@ -283,6 +283,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     setInterval(() => idleCompactor.tick().catch((e) => console.error('idle-compact', e.message)), 60_000).unref();
   }
 
+  if (process.env.PANEL_AUTOREBOOT !== '0') {
+    const autoReboot = (await import('./auto-reboot-system.js')).createSystemAutoReboot({
+      tmux, supervisor, projectsDir: projects, sessionsDir,
+      statePath: process.env.PANEL_REBOOT_STATE || join(homedir(), '.panel-autoreboot.json'),
+    });
+    setInterval(() => autoReboot.tick().catch((e) => console.error('auto-reboot', e.message)), 60_000).unref();
+  }
+
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
     supervisor, bridgeUrls: () => readClaudeBridges(sessionsDir), meta, listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
