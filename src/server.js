@@ -68,6 +68,8 @@ const hmac = (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('
 const COOKIE = 'panel_s', COOKIE_TTL = 12 * 3600, LINK_MAX = 600;
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find((c) => c[0] === name) || [])[1] || '';
 
+const PAGE = 30;   // 이전 세션을 한 번에 보내는 개수(화면의 '더보기' 단위)
+
 export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, bridgeUrls = () => new Map(), home = homedir(), auth = createAuth({ tmux, home }) }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
@@ -96,15 +98,23 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
         s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || ''; s.claudeUrl = bridges.get(s.name) || byId.get(s.id)?.claudeUrl || '';
         if (s.id) live.add(s.id);
       }
-      const showHidden = new URL(req.url, 'http://x').searchParams.get('hidden') === '1';
+      const params = new URL(req.url, 'http://x').searchParams;
+      const showHidden = params.get('hidden') === '1';
+      const limit = Math.min(Math.max(parseInt(params.get('limit'), 10) || PAGE, 1), 1000);
+      const needle = (params.get('q') || '').trim().toLowerCase();
       const past = all.filter((p) => !live.has(p.id)).map((p) => {   // 실행 중인 세션은 이전 목록에서 뺀다
         const m = meta.get(p.id);
         return { ...p, title: m.name || p.title, renamed: !!m.name, pinned: !!m.pinned, hidden: !!m.hidden };
-      }).filter((p) => showHidden || !p.hidden);
+      }).filter((p) => (showHidden || !p.hidden) && (!p.empty || p.renamed || p.pinned));
       past.sort((a, b) => Number(b.pinned) - Number(a.pinned));   // 고정은 항상 앞(안정 정렬이라 그 안에선 최신순 유지)
-      past.splice(300);
       for (const x of [...running, ...past]) x.cwd = tilde(x.cwd, home);
-      return { running, past, hiddenCount: meta.hiddenCount(), stale: stale() };
+      const found = needle ? past.filter((p) => (p.title + ' ' + p.cwd).toLowerCase().includes(needle)) : past;
+      // 폴더별 보기는 폴더마다 limit개씩 끊는다(전체에서 끊으면 폴더가 통째로 안 보이고 개수가 틀린다)
+      const folderTotals = {};
+      const page = params.get('view') === 'dir'
+        ? found.filter((p) => { const k = p.pinned ? '📌 고정' : p.cwd || '(폴더 모름)'; return (folderTotals[k] = (folderTotals[k] || 0) + 1) <= limit; })
+        : found.slice(0, limit);
+      return { running, past: page, pastTotal: found.length, folderTotals, hiddenCount: meta.hiddenCount(), stale: stale() };
     },
     'GET /api/dirs': async (req) => listDirs(new URL(req.url, 'http://x').searchParams.get('path') || '~/', home),
     'POST /api/sessions': async (req) => {

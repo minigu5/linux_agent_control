@@ -58,3 +58,18 @@ test('대화 기록 속 claude.ai 세션 주소를 뽑는다(가장 마지막 �
   assert.equal(r.a.claudeUrl, 'https://claude.ai/code/session_BBB222');
   assert.equal(r.b.claudeUrl, '');
 });
+
+test('empty: 제목도 모델 응답도 없는 것만 true', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hist3-')); const p = join(root, '-w'); mkdirSync(p);
+  const u = (content) => JSON.stringify({ type: 'user', cwd: '/w', message: { content } });
+  const a = (model) => JSON.stringify({ type: 'assistant', message: { model, content: [{ type: 'text', text: 'ok' }] } });
+  const put = (n, lines) => writeFileSync(join(p, n + '.jsonl'), lines.join('\n') + '\n');
+  put('none', [JSON.stringify({ type: 'system', cwd: '/w' })]);
+  put('clear', [u('<command-name>/clear</command-name>')]);
+  put('context', [u('## Context Usage'), a('<synthetic>')]);
+  put('image', [u([{ type: 'image' }]), a('claude-x')]);
+  put('talk', [u('질문')]);
+  put('big', [u('<x>'), JSON.stringify({ type: 'attachment', pad: 'x'.repeat(300_000) })]);
+  const r = Object.fromEntries((await listPast(root)).map((x) => [x.id, x.empty]));
+  assert.deepEqual(r, { none: true, clear: true, context: true, image: false, talk: false, big: false });
+});

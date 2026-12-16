@@ -274,3 +274,23 @@ test('account: 계정 선택창이 없으면 400, 키를 보내지 않는다', a
   assert.equal((await post('/api/sessions/account', { name: 'x;y' })).status, 400);
   assert.equal(keys.length, n);
 });
+
+test('GET /api/sessions: 빈 세션 제외, limit·q로 끊어 읽기', async () => {
+  const items = Array.from({ length: 35 }, (_, i) => ({ id: 'p' + i, cwd: HOME, title: '제목' + i, mtime: 100 - i }));
+  items.push({ id: 'blank', cwd: HOME, title: '(제목 없음)', mtime: 200, empty: true });
+  const s2 = createServer({ token: 't0k', tmux, home: HOME, listPast: async () => items.map((x) => ({ ...x })), claudeNew: () => [], claudeResume: () => [] });
+  await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+  const get = async (qs) => (await fetch(`http://127.0.0.1:${s2.address().port}/api/sessions${qs}`, { headers: H })).json();
+  try {
+    let j = await get('');
+    assert.equal(j.past.length, 30); assert.equal(j.pastTotal, 35); assert.equal(j.past[0].id, 'p0');
+    j = await get('?limit=60');
+    assert.equal(j.past.length, 35);
+    j = await get('?q=' + encodeURIComponent('제목34'));   // 아직 안 불러온 것도 검색된다
+    assert.deepEqual(j.past.map((x) => x.id), ['p34']); assert.equal(j.pastTotal, 1);
+    items.push({ id: 'far', cwd: '/tmp', title: '다른 폴더', mtime: 0 });   // 최신 30개 밖의 폴더도 폴더별 보기엔 나온다
+    j = await get('?view=dir');
+    assert.equal(j.past.length, 31); assert.equal(j.past.at(-1).id, 'far');
+    assert.deepEqual(j.folderTotals, { '~': 35, '/tmp': 1 });
+  } finally { s2.close(); }
+});

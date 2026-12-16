@@ -1,4 +1,4 @@
-import { readdir, stat, open } from 'node:fs/promises';
+import { readdir, stat, open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const NO_TITLE = '(제목 없음)';
@@ -43,6 +43,12 @@ const aiTitleOf = (text, last) => {
 };
 
 // 대화 기록에 남는 claude.ai 세션 주소. 제목과 달리 안 바뀌므로 claude.ai의 같은 세션을 찾는 열쇠로 쓴다.
+// 제목도 모델 응답도 없는 세션 = 열기만 하고 말 없이 끈 것. <synthetic>은 /context 같은 명령에 CLI가 스스로 적는 응답이라 대화로 치지 않는다.
+const hasReply = (text) => text.split('\n').some((line) => {
+  if (!line.includes('"assistant"')) return false;
+  try { const o = JSON.parse(line); return o?.type === 'assistant' && o.message?.model !== '<synthetic>'; } catch { return false; }
+});
+
 const URL_RE = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+/g;
 const urlOf = (text, last) => (text.match(URL_RE) || []).pop() || last;
 
@@ -55,7 +61,7 @@ async function describe(file, id, mtime) {
   return v;
 }
 async function describeRead(file, id, mtime) {
-  let cwd = '', title = NO_TITLE, ai = '', claudeUrl = '';
+  let cwd = '', title = NO_TITLE, ai = '', claudeUrl = '', empty = false;
   try {
     const head = await readHead(file);
     for (const line of head.split('\n')) {
@@ -71,8 +77,11 @@ async function describeRead(file, id, mtime) {
     const tail = await readTail(file);
     ai = aiTitleOf(tail, ai);   // 제목은 대화가 진행되며 뒤쪽에 갱신된다
     claudeUrl = urlOf(tail, claudeUrl);
+    // 작은 파일만 통째로 확인한다(큰 파일은 빈 세션으로 치지 않는다)
+    const size = (await stat(file)).size;
+    if (!ai && title === NO_TITLE && size <= 2 * HEAD_BYTES) empty = !hasReply(await readFile(file, 'utf8'));
   } catch { /* 읽기 실패는 빈 항목으로 */ }
-  return { id, cwd, title: (ai || title).slice(0, 60), mtime, claudeUrl };
+  return { id, cwd, title: (ai || title).slice(0, 60), mtime, claudeUrl, empty };
 }
 
 export async function listPast(projectsDir, limit = 30) {

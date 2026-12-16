@@ -52,7 +52,7 @@ input#cwd{margin-bottom:0}.cwdrow{display:flex;gap:8px;margin-bottom:8px}.cwdrow
   <div class="pf"><button id="pcancel">취소</button><button id="pok">여기로 선택</button></div>
 </div>
 <h2>실행 중</h2><div id="running"></div>
-<h2>이전 세션 <span id="view"><button data-v="time">시간순</button><button data-v="dir">폴더별</button></span></h2><input id="q" placeholder="제목·폴더 검색" autocomplete="off"><div id="past"></div><button id="hidtoggle" class="ghostb" hidden></button>
+<h2>이전 세션 <span id="view"><button data-v="time">시간순</button><button data-v="dir">폴더별</button></span></h2><input id="q" placeholder="제목·폴더 검색" autocomplete="off"><div id="past"></div><button id="more" class="ghostb full" hidden></button><button id="hidtoggle" class="ghostb" hidden></button>
 <script>
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -92,7 +92,8 @@ const row = (title, sub, btn, extra) => {
   d.append(t, ...(extra ? [extra] : []), btn); return d;
 };
 let openGroups;   // 펼친 폴더(5초마다 다시 그려도 유지)
-let pastData = [], hiddenCount = 0, showHidden = store.get('showHidden') === '1', q = '', pview = store.get('pview') === 'dir' ? 'dir' : 'time';
+const PAGE = 30;
+let pastData = [], folderTotals = {}, pastTotal = 0, pastLimit = PAGE, loadSeq = 0, hiddenCount = 0, showHidden = store.get('showHidden') === '1', q = '', pview = store.get('pview') === 'dir' ? 'dir' : 'time';
 const menuOpen = new Set();   // ⋯ 메뉴를 펼친 세션(5초마다 다시 그려도 유지)
 const ccLink = (u) => { if (!/^https:\/\/claude\.ai\//.test(u || '')) return null; const a = document.createElement('a'); a.className = 'sm ghost'; a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'claude.ai'; return a; };
 const smallBtn = (label, key, fn) => { const b = mkbtn(label, key, fn); b.className = 'sm'; return b; };
@@ -120,7 +121,10 @@ function renderPast() {
   $('hidtoggle').hidden = !hiddenCount && !showHidden;
   $('hidtoggle').textContent = showHidden ? '숨긴 세션 가리기' : `숨긴 세션 ${hiddenCount}개 보기`;
   const needle = q.trim().toLowerCase();
+  // 검색·끊어 읽기는 서버가 한다. 여기 거르기는 재시작 전 옛 서버(화면 파일만 새것)에서도 검색이 되게 남긴 것
   const list = needle ? pastData.filter((p) => (p.title + ' ' + p.cwd).toLowerCase().includes(needle)) : pastData;
+  $('more').hidden = pview === 'dir' || pastTotal <= list.length;   // 폴더별은 폴더 안에 더보기가 있다
+  $('more').textContent = `더보기 (${list.length}/${pastTotal})`;
   if (!list.length) { $('past').replaceChildren(Object.assign(document.createElement('div'), { className: 's', textContent: needle ? '검색 결과 없음' : '없음' })); return; }
   if (pview === 'time') { $('past').replaceChildren(...list.map((p) => pastRow(p, true))); return; }
   const groups = new Map();   // 폴더별로 묶는다. 고정은 맨 위 '📌 고정' 묶음, 나머지는 최근 쓴 폴더 순
@@ -131,22 +135,27 @@ function renderPast() {
     const d = document.createElement('details'); d.open = needle ? true : openGroups.has(cwd);
     d.ontoggle = () => { if (!needle) d.open ? openGroups.add(cwd) : openGroups.delete(cwd); };
     const sm = document.createElement('summary');
-    sm.append(Object.assign(document.createElement('span'), { className: 't', textContent: cwd, title: cwd }), Object.assign(document.createElement('span'), { className: 's', textContent: items.length + '개' }));
+    sm.append(Object.assign(document.createElement('span'), { className: 't', textContent: cwd, title: cwd }), Object.assign(document.createElement('span'), { className: 's', textContent: (folderTotals[cwd] ?? items.length) + '개' }));
     d.append(sm, ...items.map((p) => pastRow(p, false)));
+    if (folderTotals[cwd] > items.length) d.append(Object.assign(document.createElement('button'), { className: 'ghostb full more', textContent: `더보기 (${items.length}/${folderTotals[cwd]})`, onclick: () => { pastLimit += PAGE; load(); } }));
     return d;
   }));
 }
-for (const b of document.querySelectorAll('#view button')) b.onclick = () => { pview = b.dataset.v; store.set('pview', pview); renderPast(); };
-$('q').oninput = () => { q = $('q').value; renderPast(); };
+for (const b of document.querySelectorAll('#view button')) b.onclick = () => { pview = b.dataset.v; store.set('pview', pview); pastLimit = PAGE; renderPast(); load(); };
+let qt;
+$('q').oninput = () => { q = $('q').value; pastLimit = PAGE; clearTimeout(qt); qt = setTimeout(load, 200); };
+$('more').onclick = () => { pastLimit += PAGE; load(); };
 $('hidtoggle').onclick = () => { showHidden = !showHidden; store.set('showHidden', showHidden ? '1' : ''); load(); };
 async function load() {
   try {
-    const { running, past, hiddenCount: hc, stale } = await api('/api/sessions' + (showHidden ? '?hidden=1' : ''));
+    const seq = ++loadSeq;
+    const { running, past, pastTotal: total, folderTotals: folders, hiddenCount: hc, stale } = await api('/api/sessions?' + new URLSearchParams({ limit: pastLimit, q: q.trim(), view: pview, ...(showHidden ? { hidden: '1' } : {}) }));
+    if (seq !== loadSeq) return;   // 늦게 온 예전 응답은 버린다
     $('err').textContent = stale ? '⚠ 패널 코드가 바뀌었어요 — 재시작해야 적용돼요' : '';
     $('running').replaceChildren(...(running.length ? running.map((s) =>
       row(s.title || '(제목 없음)', s.cwd, mkbtn('닫기', 'close:' + s.name, async () => { if (confirm('닫을까요?')) await api('/api/sessions/close', { name: s.name }); }),
         (s.needsAccount ? mkbtn('다른 계정 세션 — 현재 계정으로 복사', 'acct:' + s.name, () => confirm('대화 내역이 현재 계정과 공유됩니다. 계속할까요?') && api('/api/sessions/account', { name: s.name })) : s.needsTrust ? mkbtn('신뢰하고 시작', 'trust:' + s.name, () => api('/api/sessions/trust', { name: s.name })) : ccLink(s.claudeUrl)))) : [Object.assign(document.createElement('div'), { className: 's', textContent: '없음' })]));
-    pastData = past; hiddenCount = hc; renderPast();
+    pastData = past; pastTotal = total ?? past.length; folderTotals = folders || {}; hiddenCount = hc; renderPast();
     await loadAuth().catch(() => {});
   } catch (e) { $('err').textContent = e.message; if (e.message === '인증 실패') { $('token').hidden = false; if ($('auth').getAttribute('href')) $('auth').hidden = false; } }
 }
