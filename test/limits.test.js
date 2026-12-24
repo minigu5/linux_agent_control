@@ -79,27 +79,18 @@ test('lastContextTokens: 마지막 응답의 입력 토큰 합, 한도 오류 �
   assert.equal(lastContextTokens(join(tmpdir(), 'nope.jsonl')), 0);
 });
 
-test('resumer: 컨텍스트 150k 이상이면 /compact 먼저, 끝난 뒤 이어하라는 말', async () => {
-  const clock = { t: T('2026-12-02T05:00:00Z') };
-  const f = join(mkdtempSync(join(tmpdir(), 'lim-')), 's.jsonl');
-  writeFileSync(f, usageMsg(160_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
-  const calls = []; let pane = '❯ ';
-  const tmux = { list: async () => [{ name: 'cc-a' }], capture: async () => pane,
-    sendText: async (n, t) => calls.push(t), sendKeys: async () => {} };
-  const r = createLimitResumer({ tmux, idsByTmux: () => new Map([['cc-a', 'S']]), findFile: () => f, now: () => clock.t, log: () => {}, sleep: async () => {} });
-  await r.tick(); assert.deepEqual(calls, ['/compact']);
-  clock.t += 30_000; pane = '✻ Compacting conversation… (esc to interrupt)';
-  await r.tick(); assert.equal(calls.length, 1);
-  clock.t += 30_000; pane = '❯ ';
-  await r.tick(); assert.equal(calls.length, 2); assert.match(calls[1], /한도가 풀렸어/);
-  await r.tick(); assert.equal(calls.length, 2);
-});
-
-test('resumer: 150k 미만이면 /compact 없이 바로 이어하기', async () => {
+test('resumer: 컨텍스트가 커도 /compact 없이 바로 이어하기', async () => {
   const clock = { t: T('2026-12-02T05:00:00Z') };
   const { r, calls, f } = rig({ clock });
-  writeFileSync(f, usageMsg(100_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
+  writeFileSync(f, usageMsg(400_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
   await r.tick(); assert.equal(calls.length, 2); assert.match(calls[0][2], /한도가 풀렸어/);
+});
+
+test('lastLimit: 한도 오류 뒤에 쌓인 백그라운드 작업 알림은 무시한다', () => {
+  const f = join(mkdtempSync(join(tmpdir(), 'lim-')), 's.jsonl');
+  writeFileSync(f, limitMsg('a1', '2026-12-02T03:11:25Z', 'resets 3:20am (UTC)')
+    + line({ type: 'user', uuid: 'n1', origin: { kind: 'task-notification' }, message: { content: '<task-notification>…' } }));
+  assert.equal(lastLimit(f)?.uuid, 'a1');
 });
 
 test('lastContextTokens: 압축 경계 뒤에는 압축 전 usage를 무시한다', async () => {
