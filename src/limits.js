@@ -3,6 +3,7 @@
 // 대화 기록(.jsonl)의 마지막 대화가 한도 오류(error: rate_limit)인 세션만 대상 — 기록이 근거라 화면 문구에 덜 기댄다.
 import { openSync, readSync, fstatSync, closeSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { readyForInput } from './pane.js';
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 const DEFAULT_PROMPT = '사용량 한도가 풀렸어. 한도 때문에 멈췄던 작업이 어디까지 됐는지 확인하고 이어서 계속해 줘.';
@@ -48,6 +49,12 @@ export function parseReset(text, at) {
 
 const textOf = (c) => (typeof c === 'string' ? c : (c || []).map((x) => x?.text || '').join(''));
 
+// 한도 뒤에 쌓여도 대화를 이은 게 아닌 기록: 백그라운드 작업 알림, 내장 명령(/model, /compact 등)과 그 출력, 압축 요약.
+// 사람이 부른 스킬·명령은 origin이 있어 여기에 걸리지 않는다.
+const LOCAL_RE = /^<(command-name|local-command-|artifact-content-authored-by-others)/;
+const notTalk = (d) => d.isMeta || d.isCompactSummary || d.origin?.kind === 'task-notification'
+  || (d.type === 'user' && !d.origin && LOCAL_RE.test(textOf(d.message?.content)));
+
 // 기록 끝에서 마지막 대화(user/assistant)를 본다. 그게 한도 오류면 { uuid, at, text }.
 export function lastLimit(file, tailBytes = 256 * 1024) {
   let fd;
@@ -60,8 +67,7 @@ export function lastLimit(file, tailBytes = 256 * 1024) {
     for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
       let d; try { d = JSON.parse(lines[i]); } catch { continue; }
       if (d.type !== 'user' && d.type !== 'assistant') continue;
-      if (d.isMeta) continue;
-      if (d.origin?.kind === 'task-notification') continue;   // 한도 뒤에 끝난 백그라운드 작업 알림: 대화가 이어진 게 아니다
+      if (notTalk(d)) continue;
       if (d.type === 'assistant' && d.error === 'rate_limit') {
         return { uuid: d.uuid, at: Date.parse(d.timestamp), text: textOf(d.message?.content) };
       }
@@ -121,8 +127,9 @@ export function createLimitResumer({
       }
       if (now() < due || now() - (lastSent.get(s.name) || 0) < MIN_GAP) continue;
       const pane = await tmux.capture(s.name).catch(() => '');
-      if (/esc to interrupt/.test(pane) || !/❯/.test(pane)) continue;   // 일하는 중이거나 입력창이 아님
+      if (!readyForInput(pane, { background: true })) continue;   // 일하는 중, 선택창, 또는 claude 자체의 대기 중
       sent.add(lim.uuid); lastSent.set(s.name, now());
+      await tmux.sendKeys(s.name, ['C-u']);   // 쓰다 만 글에 이어 붙지 않게
       await send(s.name, prompt);
       log(`[limits] ${s.name}: 한도가 풀려 이어하라는 말을 보냄`);
     }

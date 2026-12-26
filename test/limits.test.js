@@ -32,7 +32,10 @@ test('lastLimit: 마지막 대화가 한도 오류일 때만', () => {
   assert.equal(lastLimit(f), null);
 });
 
-function rig({ pane = '❯ ', clock }) {
+const R = '─'.repeat(40);
+const box = (footer = '  ⏵⏵ bypass permissions on', input = '❯ ') => [R, input, R, footer].join('\n');
+
+function rig({ pane = box(), clock }) {
   const f = join(mkdtempSync(join(tmpdir(), 'lim-')), 's.jsonl');
   writeFileSync(f, limitMsg('a1', '2026-12-02T03:11:25Z', "You've hit your 5-hour limit · resets 3:20am (UTC)"));
   const calls = [];
@@ -51,23 +54,23 @@ test('resumer: 풀리기 전엔 기다리고, 풀린 뒤(+2분) 한 번만 보�
   const { r, calls } = rig({ clock });
   await r.tick(); assert.equal(calls.length, 0);
   clock.t = T('2026-12-02T03:22:30Z');
-  await r.tick(); assert.equal(calls.length, 2); assert.equal(calls[1][2][0], 'Enter');
-  await r.tick(); assert.equal(calls.length, 2);
+  await r.tick(); assert.equal(calls.length, 3); assert.deepEqual(calls[0][2], ['C-u']); assert.equal(calls[2][2][0], 'Enter');
+  await r.tick(); assert.equal(calls.length, 3);
 });
 
 test('resumer: 일하는 중이면 보내지 않는다', async () => {
   const clock = { t: T('2026-12-02T05:00:00Z') };
-  const { r, calls } = rig({ clock, pane: '✻ Working… (esc to interrupt)\n❯ ' });
+  const { r, calls } = rig({ clock, pane: box('  ⏵⏵ bypass permissions on · esc to interrupt') });
   await r.tick(); assert.equal(calls.length, 0);
 });
 
 test('resumer: 보낸 뒤 또 한도면 20분 안엔 다시 안 보낸다', async () => {
   const clock = { t: T('2026-12-02T05:00:00Z') };
   const { r, calls, f } = rig({ clock });
-  await r.tick(); assert.equal(calls.length, 2);
+  await r.tick(); assert.equal(calls.length, 3);
   appendFileSync(f, line({ type: 'user', uuid: 'u', message: { content: 'go' } }) + limitMsg('a2', '2026-12-02T05:00:05Z', 'resets 3:20am (UTC)'));
   clock.t = T('2026-12-02T05:10:00Z');
-  await r.tick(); assert.equal(calls.length, 2);
+  await r.tick(); assert.equal(calls.length, 3);
 });
 
 const usageMsg = (n) => line({ type: 'assistant', uuid: 'x' + n, message: { content: [], usage: { input_tokens: 2, cache_read_input_tokens: n, cache_creation_input_tokens: 10 } } });
@@ -83,7 +86,7 @@ test('resumer: 컨텍스트가 커도 /compact 없이 바로 이어하기', asyn
   const clock = { t: T('2026-12-02T05:00:00Z') };
   const { r, calls, f } = rig({ clock });
   writeFileSync(f, usageMsg(400_000) + limitMsg('a1', '2026-12-02T03:11:25Z', "resets 3:20am (UTC)"));
-  await r.tick(); assert.equal(calls.length, 2); assert.match(calls[0][2], /한도가 풀렸어/);
+  await r.tick(); assert.equal(calls.length, 3); assert.match(calls[1][2], /한도가 풀렸어/);
 });
 
 test('lastLimit: 한도 오류 뒤에 쌓인 백그라운드 작업 알림은 무시한다', () => {
@@ -104,4 +107,30 @@ test('lastContextTokens: 압축 경계 뒤에는 압축 전 usage를 무시한�
   ].map((o) => JSON.stringify(o)).join('\n') + '\n');
   const assert = (await import('node:assert')).default;
   assert.equal(lastContextTokens(f), 13000);
+});
+
+test('lastLimit: 한도 뒤에 친 내장 명령(/model, /compact 등)은 대화를 이은 게 아니다', () => {
+  const f = join(mkdtempSync(join(tmpdir(), 'lim-')), 's.jsonl');
+  const user = (content, extra = {}) => line({ type: 'user', uuid: 'c', message: { content }, ...extra });
+  writeFileSync(f, limitMsg('a1', '2026-12-02T03:11:25Z', 'resets 3:20am (UTC)')
+    + user('This session is being continued from a previous conversation…', { isCompactSummary: true })
+    + user('<artifact-content-authored-by-others/>\n…')
+    + user('<local-command-caveat>…', { isMeta: true })
+    + user('<command-name>/compact</command-name>\n<command-message>compact</command-message>')
+    + user('<local-command-stdout>Compacted</local-command-stdout>'));
+  assert.equal(lastLimit(f)?.uuid, 'a1');
+  appendFileSync(f, user('<command-message>ship</command-message>', { origin: { kind: 'human' } }));
+  assert.equal(lastLimit(f), null);
+});
+
+test('resumer: 선택창이나 자동 이어하기 대기 화면에는 보내지 않는다', async () => {
+  for (const pane of ['What do you want to do?\n❯ 1. Stop and wait\n  2. Upgrade\nEnter to confirm · Esc to cancel', box('  Continuing automatically at 3:45pm · esc to cancel')]) {
+    const { r, calls } = rig({ clock: { t: T('2026-12-02T05:00:00Z') }, pane });
+    await r.tick(); assert.deepEqual(calls, [], pane);
+  }
+});
+
+test('resumer: 백그라운드 작업이 남아 있어도 이어한다', async () => {
+  const { r, calls } = rig({ clock: { t: T('2026-12-02T05:00:00Z') }, pane: box('  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage') });
+  await r.tick(); assert.equal(calls.length, 3);
 });
