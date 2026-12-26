@@ -27,7 +27,7 @@ export function readClaudeProcesses(dir, alive = isClaude) {
   return files.filter((f) => /^\d+\.json$/.test(f)).flatMap((f) => {
     let d; try { d = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { return []; }
     if (!alive(d.pid)) return [];
-    return [{ sessionId: d.sessionId || '', tmux: String(d.tmux || '').split(':')[0], status: d.status || '' }];
+    return [{ pid: d.pid, sessionId: d.sessionId || '', tmux: String(d.tmux || '').split(':')[0], status: d.status || '' }];
   });
 }
 

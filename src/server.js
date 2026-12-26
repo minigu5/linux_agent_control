@@ -2,8 +2,8 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { resolveCwd, listDirs, tilde } from './paths.js';
+import { homedir, tmpdir } from 'node:os';
+import { resolveCwd, listDirs, findDirs, makeDir, isDir, expand, tilde } from './paths.js';
 import { createMeta } from './meta.js';
 import { TRUST_RE, ACCOUNT_RE } from './trust.js';
 import { createAuth } from './auth.js';
@@ -26,12 +26,15 @@ const fails = new Map(); // ip -> [timestamps]
 const WINDOW = 60_000, MAX_FAILS = 10;
 const recent = (ip) => { const t = (fails.get(ip) || []).filter((x) => Date.now() - x < WINDOW); fails.set(ip, t); return t; };
 
-// 패널 밖(예: 따로 띄운 `claude /rc`)에서 같은 세션을 이미 쓰면 RC가 서로 뺏어(4090) 둘 다 끊긴다.
+// 같은 세션을 두 곳(예: 따로 띄운 `claude /rc`)에서 쓰면 RC가 서로 뺏어(4090) 둘 다 끊긴다. 그래서 살아 있는 claude가 쓰는 세션은 다시 열지 않는다.
+// 판단은 claude가 적는 ~/.claude/sessions/<pid>.json(processes)으로 한다. 이걸 못 읽을 때만 '기록이 방금 바뀜'으로 짐작한다
+// — claude는 꺼질 때도 기록을 한 번 쓰므로, 짐작을 늘 쓰면 닫은 직후 이어하기가 45초 동안 막힌다.
 const ACTIVE_MS = 45_000;
-function runningElsewhereDefault(id) {
+// known = 세션 파일로 이미 확인한 pid. 실행 인자의 id는 /clear 뒤엔 옛것이라, 세션 파일이 없는 프로세스에만 본다.
+function runningElsewhereDefault(id, known = new Set()) {
   try {
     for (const pid of readdirSync('/proc')) {
-      if (!/^\d+$/.test(pid)) continue;
+      if (!/^\d+$/.test(pid) || known.has(Number(pid))) continue;
       let argv; try { argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0'); } catch { continue; }
       if (/(^|\/)claude$/.test(argv[0]) && argv.includes(id)) return true;
     }
@@ -70,7 +73,7 @@ const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).
 
 const PAGE = 30;   // 이전 세션을 한 번에 보내는 개수(화면의 '더보기' 단위)
 
-export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, bridgeUrls = () => new Map(), home = homedir(), auth = createAuth({ tmux, home }) }) {
+export function createServer({ token, linkKey = '', authUrl = '', authLabel = '', tmux, listPast, claudeNew, claudeResume, supervisor = null, meta = createMeta(), listIds = async () => null, runningElsewhere = runningElsewhereDefault, sessionIdOf = sessionIdOfDefault, bridgeUrls = () => new Map(), processes = () => null, startWaitMs = 0, exitWaitMs = 6000, home = homedir(), auth = createAuth({ tmux, home }) }) {
   const readBody = (req) => new Promise((resolve, reject) => {
     let s = '';
     req.on('data', (d) => { s += d; if (s.length > 10000) reject(new HttpError(400, '요청이 너무 큽니다')); });
@@ -80,6 +83,49 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
   // 패널은 켜질 때 코드를 읽어 두므로, 그 뒤 src/가 바뀌면 재시작 전까지 새 기능이 돌지 않는다 — 화면에 알린다
   const bootAt = Date.now(), srcDir = dirname(fileURLToPath(import.meta.url));
   const stale = () => { try { return readdirSync(srcDir).some((f) => f.endsWith('.js') && statSync(join(srcDir, f)).mtimeMs > bootAt); } catch { return false; } };
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const procs = () => { try { return processes(); } catch { return null; } };
+  const alive = (id, ps = procs()) => !!id && ((ps || []).some((p) => p.sessionId === id) || runningElsewhere(id, new Set((ps || []).map((p) => p.pid))));
+  // tmux 이름 → 그 창에서 지금 쓰는 세션(claude가 적은 값 우선, 아직 없으면 실행 인자)
+  const procOf = (name, ps) => (ps || []).filter((p) => p.tmux === name && p.sessionId).pop();
+  const idOf = (name, ps = procs()) => procOf(name, ps)?.sessionId || sessionIdOf(name);
+
+  const closing = new Map();   // 세션 id → 그 claude가 완전히 끝나길 기다리는 약속
+  const waitExit = (id) => {
+    const p = (async () => { const until = Date.now() + exitWaitMs; while (alive(id) && Date.now() < until) await sleep(100); })().finally(() => closing.delete(id));
+    closing.set(id, p);
+    return p;
+  };
+
+  // 띄운 직후 바로 죽는 경우(폴더·계정·설정 문제)를 성공으로 알리지 않는다. 입력창이나 확인창이 보이면 바로 끝낸다.
+  const waitStarted = async (name) => {
+    const until = Date.now() + startWaitMs;
+    let last = '';
+    while (Date.now() < until) {
+      const pane = await tmux.capture(name).catch(() => null);
+      if (pane === null || !(await tmux.list()).some((s) => s.name === name)) {
+        supervisor?.forget(name);
+        throw new HttpError(502, 'Claude가 켜지자마자 꺼졌습니다' + (last ? `: ${last}` : ''));
+      }
+      last = pane.split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join(' ').slice(0, 200) || last;
+      if (/❯/.test(pane) || TRUST_RE.test(pane) || ACCOUNT_RE.test(pane)) return;
+      await sleep(150);
+    }
+  };
+
+  // 최근에 쓴 폴더(지금 있는 것만). 홈 밖의 임시 폴더는 다시 쓸 일이 없어 뺀다.
+  const recentDirs = (all, max = 6) => {
+    const out = [], seen = new Set();
+    for (const { cwd, empty } of all) {
+      if (!cwd || empty || seen.has(cwd)) continue;
+      seen.add(cwd);
+      const t = tilde(cwd, home);
+      if ((t === cwd && cwd.startsWith(tmpdir() + '/')) || !isDir(cwd)) continue;
+      if (out.push(t) >= max) break;
+    }
+    return out;
+  };
 
   const routes = {
     'GET /api/sessions': async (req) => {
@@ -94,8 +140,9 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       const byId = new Map(all.map((p) => [p.id, p]));
       const live = new Set();
       let bridges = new Map(); try { bridges = bridgeUrls(); } catch { /* 없으면 대화 기록 것으로 */ }
+      const ps = procs(), liveIds = new Set((ps || []).map((p) => p.sessionId));
       for (const s of running) {
-        s.id = sessionIdOf(s.name); s.title = meta.get(s.id).name || byId.get(s.id)?.title || ''; s.claudeUrl = bridges.get(s.name) || byId.get(s.id)?.claudeUrl || '';
+        s.id = idOf(s.name, ps); s.status = procOf(s.name, ps)?.status || ''; s.title = meta.get(s.id).name || byId.get(s.id)?.title || ''; s.claudeUrl = bridges.get(s.name) || byId.get(s.id)?.claudeUrl || '';
         if (s.id) live.add(s.id);
       }
       const params = new URL(req.url, 'http://x').searchParams;
@@ -114,9 +161,18 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       const page = params.get('view') === 'dir'
         ? found.filter((p) => { const k = p.pinned ? '📌 고정' : p.cwd || '(폴더 모름)'; return (folderTotals[k] = (folderTotals[k] || 0) + 1) <= limit; })
         : found.slice(0, limit);
-      return { running, past: page, pastTotal: found.length, folderTotals, hiddenCount: meta.hiddenCount(), stale: stale() };
+      for (const p of page) { p.elsewhere = liveIds.has(p.id); p.gone = !!p.cwd && !isDir(expand(p.cwd, home)); }
+      return { running, recentDirs: recentDirs(all), past: page, pastTotal: found.length, folderTotals, hiddenCount: meta.hiddenCount(), stale: stale() };
     },
     'GET /api/dirs': async (req) => listDirs(new URL(req.url, 'http://x').searchParams.get('path') || '~/', home),
+    'GET /api/dirs/find': async (req) => ({ entries: findDirs(new URL(req.url, 'http://x').searchParams.get('q'), home) }),
+    'POST /api/dirs': async (req) => {
+      const { parent, name } = await readBody(req);
+      const r = makeDir(parent, name, home);
+      if (r.error === 'exists') throw new HttpError(409, '같은 이름이 이미 있습니다');
+      if (r.error) throw new HttpError(400, r.error === 'parent' ? '존재하지 않는 폴더입니다' : '폴더 이름으로 쓸 수 없습니다');
+      return r;
+    },
     'POST /api/sessions': async (req) => {
       const { cwd } = await readBody(req);
       const dir = resolveCwd(cwd, home);
@@ -124,26 +180,33 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
       const name = newName(), id = crypto.randomUUID();
       await tmux.start(name, dir, claudeNew(name, id));
       supervisor?.track(name, { id, cwd: dir });
+      await waitStarted(name);
       return { name };
     },
     'POST /api/sessions/resume': async (req) => {
       const { id } = await readBody(req);
       if (typeof id !== 'string' || !ID_RE.test(id)) throw new HttpError(400, '세션 id가 올바르지 않습니다');
       const past = (await listPast(undefined, 1000)).find((p) => p.id === id);
-      const dir = past && resolveCwd(past.cwd, home);
-      if (!dir) throw new HttpError(400, '이어할 세션을 찾을 수 없습니다');
-      if (Date.now() - past.mtime < ACTIVE_MS || runningElsewhere(id)) {
-        throw new HttpError(409, '다른 곳에서 쓰고 있는 세션입니다. 같은 세션을 두 곳에서 열면 원격 제어(RC)가 서로 끊깁니다');
-      }
-      const prev = resumed.get(id);
-      if (prev && (prev === 'pending' || (await tmux.list()).some((x) => x.name === prev))) {
+      if (!past) throw new HttpError(400, '이어할 대화 기록이 없습니다');
+      const dir = resolveCwd(past.cwd, home);
+      if (!dir) throw new HttpError(400, `작업 폴더가 없어져 이어할 수 없습니다: ${tilde(past.cwd || '(폴더 모름)', home)}`);
+      await closing.get(id);   // 방금 닫은 세션이면 완전히 끝난 뒤에 연다
+      const prev = resumed.get(id), ps = procs();
+      if (prev === 'pending' || (prev && [id, ''].includes(idOf(prev, ps)) && (await tmux.list()).some((x) => x.name === prev))) {
         throw new HttpError(409, '이미 이어서 실행 중인 세션입니다');
       }
+      if (alive(id, ps) || (!ps && Date.now() - past.mtime < ACTIVE_MS)) {
+        throw new HttpError(409, '다른 곳에서 쓰고 있는 세션입니다. 같은 세션을 두 곳에서 열면 원격 제어(RC)가 서로 끊깁니다');
+      }
+      if (resumed.get(id) === 'pending') throw new HttpError(409, '이미 이어서 실행 중인 세션입니다');   // 위에서 기다리는 사이 다른 요청이 먼저 시작함
       const name = newName();
       resumed.set(id, 'pending');
-      try { await tmux.start(name, dir, claudeResume(id, name, meta.get(id).name || past.title)); } catch (e) { resumed.delete(id); throw e; }
+      try {
+        await tmux.start(name, dir, claudeResume(id, name, meta.get(id).name || past.title));
+        supervisor?.track(name, { id, cwd: dir });
+        await waitStarted(name);
+      } catch (e) { resumed.delete(id); throw e; }
       resumed.set(id, name);
-      supervisor?.track(name, { id, cwd: dir });
       return { name };
     },
     'POST /api/sessions/meta': async (req) => {
@@ -187,9 +250,13 @@ export function createServer({ token, linkKey = '', authUrl = '', authLabel = ''
     'POST /api/sessions/close': async (req) => {
       const { name } = await readBody(req);
       if (typeof name !== 'string' || !NAME_RE.test(name)) throw new HttpError(400, '세션 이름이 올바르지 않습니다');
+      const id = idOf(name);
       supervisor?.forget(name);
-      await tmux.kill(name);
-      return { ok: true };
+      const exited = id && waitExit(id);
+      try { await tmux.kill(name); } catch (e) { if ((await tmux.list()).some((s) => s.name === name)) throw e; }   // 이미 사라졌으면 닫힌 것
+      await exited;
+      const past = id && (await listPast(undefined, 1000)).find((p) => p.id === id);
+      return { ok: true, id, resumable: !!past && !past.empty };
     },
   };
 
@@ -245,7 +312,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { listPast, listIds } = await import('./history.js');
   const { CLAUDE_NEW, CLAUDE_RESUME } = await import('./config.js');
   const { createSupervisor } = await import('./supervisor.js');
-  const { readClaudeSessions, readClaudeBridges } = await import('./claude-sessions.js');
+  const { readClaudeSessions, readClaudeBridges, readClaudeProcesses } = await import('./claude-sessions.js');
   const sessionsDir = process.env.CLAUDE_SESSIONS_DIR || join(homedir(), '.claude', 'sessions');
   const { createAutoTrust } = await import('./trust.js');
   const token = process.env.PANEL_TOKEN;
@@ -293,6 +360,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
   for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { supervisor.stop(); process.exit(0); });
   createServer({
+    processes: () => readClaudeProcesses(sessionsDir), startWaitMs: 8000,
     supervisor, bridgeUrls: () => readClaudeBridges(sessionsDir), meta, listIds: () => listIds(projects), token, linkKey: process.env.PANEL_LINK_KEY || '', authUrl: process.env.PANEL_AUTH_URL || '', authLabel: process.env.PANEL_AUTH_LABEL || '', tmux,
     listPast: (_d, limit = 30) => listPast(projects, limit),
     claudeNew: CLAUDE_NEW, claudeResume: CLAUDE_RESUME,

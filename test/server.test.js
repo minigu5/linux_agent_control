@@ -111,7 +111,7 @@ test('dirs: 끝에 / 없으면 접두사로 거름 (자동완성)', async () => 
 test('dirs: 위로 가기 parent, 홈 밖 경로는 절대경로', async () => {
   assert.equal((await dirs('~/a/')).parent, '~');
   const j = await dirs(HOME + '/../');
-  assert.ok(j.entries.every((e) => e.path.startsWith('/')));
+  assert.ok(j.entries.every((e) => e.path.startsWith('/') || e.path === '~'));   // 홈 자신은 ~ 로 보인다
 });
 
 test('dirs: 인증 필요', async () => {
